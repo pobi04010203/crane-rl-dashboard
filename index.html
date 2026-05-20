@@ -316,7 +316,7 @@
     <div class="mono" id="arBestReward">best reward 계수가 여기에 표시됩니다.</div>
     <div style="overflow-x:auto;margin-top:12px">
       <table style="min-width:1320px">
-        <thead><tr><th>Trial</th><th>Total</th><th>Grade</th><th>Completion</th><th>Makespan</th><th>Soft</th><th>Job balance</th><th>Time balance</th><th>보상 계수</th><th>채점 가중합</th><th>Model</th></tr></thead>
+        <thead id="arTrialThead"></thead>
         <tbody id="arTrialRows"><tr><td colspan="11" class="note">완료된 trial이 없습니다.</td></tr></tbody>
       </table>
     </div>
@@ -804,9 +804,70 @@ function _fmtScoreFormula(cats){
   });
   return parts.length?parts.join('\n'):'-';
 }
+const _GRADE_RANK={'F':0,'D':1,'C':2,'B':3,'A':4,'A+':5};
+const _AUTO_REWARD_SORT_GETTERS={
+  trialNumber: t=>+(t.trialNumber ?? t.trial ?? -Infinity),
+  totalScore: t=>+(t.totalScore ?? -Infinity),
+  grade: t=>_GRADE_RANK[(t.grade||'').trim()] ?? -1,
+  completion: t=>+(t?.categories?.completion?.score ?? -Infinity),
+  makespan: t=>+(t?.categories?.makespan?.score ?? -Infinity),
+  softInterference: t=>+(t?.categories?.softInterference?.score ?? -Infinity),
+  jobBalance: t=>+(t?.categories?.jobBalance?.score ?? -Infinity),
+  timeBalance: t=>+(t?.categories?.timeBalance?.score ?? -Infinity),
+  modelPath: t=>(_relModelPath(t.modelPath)||'').toLowerCase(),
+};
+const _AUTO_REWARD_COLS=[
+  {key:'trialNumber', label:'Trial', defaultDir:'asc'},
+  {key:'totalScore', label:'Total', defaultDir:'desc'},
+  {key:'grade', label:'Grade', defaultDir:'desc'},
+  {key:'completion', label:'Completion', defaultDir:'desc'},
+  {key:'makespan', label:'Makespan', defaultDir:'desc'},
+  {key:'softInterference', label:'Soft', defaultDir:'desc'},
+  {key:'jobBalance', label:'Job balance', defaultDir:'desc'},
+  {key:'timeBalance', label:'Time balance', defaultDir:'desc'},
+  {key:null, label:'보상 계수'},
+  {key:null, label:'채점 가중합'},
+  {key:'modelPath', label:'Model', defaultDir:'asc'},
+];
+let _autoRewardTrials=[];
+let _autoRewardSort={key:'totalScore', dir:'desc'};
+function _setAutoRewardSort(key){
+  if(!_AUTO_REWARD_SORT_GETTERS[key])return;
+  const col=_AUTO_REWARD_COLS.find(c=>c.key===key);
+  if(_autoRewardSort.key===key){
+    _autoRewardSort.dir = _autoRewardSort.dir==='asc' ? 'desc' : 'asc';
+  } else {
+    _autoRewardSort.key=key;
+    _autoRewardSort.dir=col?.defaultDir || 'desc';
+  }
+  renderAutoRewardTable(_autoRewardTrials);
+}
+function _autoRewardArrow(key){
+  if(!key)return '';
+  if(_autoRewardSort.key!==key)return '<span style="opacity:.3;margin-left:4px">⇅</span>';
+  return `<span style="margin-left:4px">${_autoRewardSort.dir==='asc'?'▲':'▼'}</span>`;
+}
+function _renderAutoRewardHead(){
+  const thead=$('arTrialThead'); if(!thead)return;
+  thead.innerHTML='<tr>'+_AUTO_REWARD_COLS.map(c=>{
+    if(!c.key)return `<th>${_escHtml(c.label)}</th>`;
+    const active=_autoRewardSort.key===c.key?';color:#1d4ed8':'';
+    return `<th style="cursor:pointer;user-select:none${active}" onclick="_setAutoRewardSort('${c.key}')" title="클릭하여 정렬">${_escHtml(c.label)}${_autoRewardArrow(c.key)}</th>`;
+  }).join('')+'</tr>';
+}
 function renderAutoRewardTable(trials){
   const tbody=$('arTrialRows'); if(!tbody)return;
-  const rows=(trials||[]).slice().sort((a,b)=>(+b.totalScore||0)-(+a.totalScore||0));
+  _autoRewardTrials = Array.isArray(trials) ? trials.slice() : [];
+  _renderAutoRewardHead();
+  const getter=_AUTO_REWARD_SORT_GETTERS[_autoRewardSort.key] || _AUTO_REWARD_SORT_GETTERS.totalScore;
+  const sign=_autoRewardSort.dir==='asc'?1:-1;
+  const rows=_autoRewardTrials.slice().sort((a,b)=>{
+    const va=getter(a), vb=getter(b);
+    if(typeof va==='string' || typeof vb==='string'){
+      return sign * String(va).localeCompare(String(vb));
+    }
+    return sign * ((+va||0)-(+vb||0));
+  });
   if(!rows.length){tbody.innerHTML='<tr><td colspan="11" class="note">완료된 trial이 없습니다.</td></tr>'; return;}
   tbody.innerHTML=rows.map(t=>{
     const cats=t.categories||{};
@@ -1215,7 +1276,7 @@ function mean(arr,key){const vals=arr.map(x=>+x[key]).filter(Number.isFinite); r
 function smoothSeries(data,key,window=15){return data.map((d,i)=>{const a=data.slice(Math.max(0,i-window+1),i+1); return {ep:d.ep??i+1, value:mean(a,key), raw:+d[key]};}).filter(d=>Number.isFinite(d.value));}
 function drawLineChart(canvasId,series,opts={}){const cv=$(canvasId),ctx=cv.getContext('2d'),pad=34;ctx.clearRect(0,0,cv.width,cv.height);ctx.fillStyle='#020617';ctx.fillRect(0,0,cv.width,cv.height);ctx.strokeStyle='#1e293b';ctx.lineWidth=1;for(let i=0;i<=4;i++){const y=pad+(cv.height-pad*1.6-pad)*i/4;ctx.beginPath();ctx.moveTo(pad,y);ctx.lineTo(cv.width-pad/2,y);ctx.stroke();} const flat=series.flatMap(s=>s.points.map(p=>p.value)).filter(Number.isFinite); if(!flat.length){ctx.fillStyle='#94a3b8';ctx.fillText('learningCurve 데이터가 없습니다.',pad,cv.height/2);return;} const minY=opts.minY??Math.min(...flat), maxY=opts.maxY??Math.max(...flat), span=Math.max(1e-6,maxY-minY); const maxX=Math.max(1,...series.flatMap(s=>s.points.map(p=>p.ep||1))); const x=v=>pad+(v-1)/Math.max(1,maxX-1)*(cv.width-pad*1.5); const y=v=>cv.height-pad-(v-minY)/span*(cv.height-pad*1.8); ctx.fillStyle='#94a3b8';ctx.fillText(fmt(minY,1),4,cv.height-pad);ctx.fillText(fmt(maxY,1),4,pad);ctx.fillText(`ep 1-${maxX}`,cv.width-92,cv.height-8); series.forEach((s,idx)=>{ctx.strokeStyle=s.color||craneColor(idx);ctx.lineWidth=2;ctx.beginPath();s.points.forEach((p,i)=>{if(i===0)ctx.moveTo(x(p.ep),y(p.value));else ctx.lineTo(x(p.ep),y(p.value));});ctx.stroke();ctx.fillStyle=s.color||craneColor(idx);ctx.fillText(s.label,pad+idx*130,16);});}
 function downloadCurrentEventsCsv(){const ev=currentPolicyResult?.events||[]; if(!ev.length)return; const rows=[['craneId','liftId','start','finish','radiusCenterX','radiusCenterY','liftX','liftY','actualLiftRadius','craneRadius','softInterference','hardMask']]; ev.forEach(e=>rows.push([e.craneId,e.liftId,e.start,e.finish,e.radiusCenterX,e.radiusCenterY,e.liftX,e.liftY,e.actualLiftRadius,e.craneRadius??e.dangerRadius??'',e.softConflict||0,e.hardMask||0])); const csv=rows.map(r=>r.map(v=>`"${String(v??'').replaceAll('"','""')}"`).join(',')).join('\n'); const blob=new Blob([csv],{type:'text/csv'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='pytorch_mappo_events.csv';a.click();URL.revokeObjectURL(url);}
-window.addEventListener('load',()=>{drawReplayFrame({},0); installPlanCanvasHandlers(); initPlanLayout(); syncAutoRewardLayoutInfo(); loadModelList(); updateInitModelUI(); _loadCraneTypes(); renderCraneTypes(); updateSeedRunsUI(); _refreshTrainRestrictedUI(); ['trEpisodes','trBaseSeed','trValCount'].forEach(id=>{const el=$(id); if(el) el.addEventListener('input',()=>{if($('trEachEpisodeNew')?.checked) updateSeedRunsUI();});});});
+window.addEventListener('load',()=>{drawReplayFrame({},0); installPlanCanvasHandlers(); initPlanLayout(); syncAutoRewardLayoutInfo(); loadModelList(); updateInitModelUI(); _loadCraneTypes(); renderCraneTypes(); updateSeedRunsUI(); _refreshTrainRestrictedUI(); _renderAutoRewardHead(); ['trEpisodes','trBaseSeed','trValCount'].forEach(id=>{const el=$(id); if(el) el.addEventListener('input',()=>{if($('trEachEpisodeNew')?.checked) updateSeedRunsUI();});});});
 </script>
 </body>
 </html>
