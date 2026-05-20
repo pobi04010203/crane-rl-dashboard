@@ -69,25 +69,24 @@ def _score_completion(result: dict, nL: int) -> Dict:
 
 
 def _score_makespan(result: dict, nC: int, nL: int, params: dict) -> Dict:
-    """Compare actual makespan against an ideal lower bound and a pessimistic upper bound.
+    """단순 비율 공식: 100 × (nL/nC × fixed_duration) / makespan, 100 캡.
 
-    lower = nL * fixed_duration / nC   (양중을 크레인 수로 균등 분배한 이상값)
-    upper = nL * (fixed_duration + setup_time)  (single crane fully serial, setup every time)
+    분자 (nL/nC) × fixed_duration = 양중을 크레인 수로 균등 분배했을 때의 이상 makespan
+                                    (setup·이동·간섭이 모두 0인 가정).
+    분모 makespan                = 실제 마지막 크레인 완료 시각.
+    실제 makespan이 이상값 이하라면 만점(100). 더 길어질수록 비례적으로 감점.
     """
     fixed_d = float(params.get('fixed_duration', 25.0))
-    setup_t = float(params.get('setup_time', 10.0))
-    lower = nL * fixed_d / max(1, nC)
-    upper = nL * (fixed_d + setup_t)
     ms = float(result.get('makespan') or 0.0)
     if ms <= 0:
         return {'score': 0.0, 'detail': 'makespan 정보 없음'}
-    if upper <= lower:
-        return {'score': 100.0, 'detail': f'makespan {ms:.1f}분, 하한 {lower:.1f} (upper=lower) → 100.0'}
-    score = 100.0 * (upper - ms) / (upper - lower)
+    nc_eff = max(1, int(nC or 1))
+    ideal = (nL / nc_eff) * fixed_d
+    score = 100.0 * ideal / ms
     return {
         'score': _clip(score),
-        'detail': (f'makespan {ms:.1f}분 (하한 {lower:.1f}, 상한 {upper:.1f}) → '
-                   f'100 × ({upper:.1f}−{ms:.1f}) / ({upper:.1f}−{lower:.1f}) = {score:.1f}'),
+        'detail': (f'makespan {ms:.1f}분 ((양중 {nL}건 / 크레인 {nc_eff}대) × {fixed_d:.0f}분 = {ideal:.1f}분 기준) → '
+                   f'100 × {ideal:.1f} / {ms:.1f} = {score:.1f}'),
     }
 
 
