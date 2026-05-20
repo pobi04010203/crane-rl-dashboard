@@ -42,14 +42,41 @@ echo [INFO] Python:        %PYTHON_EXE%
 echo.
 
 REM ------------------------------------------------------------
-REM 1) If the server is already running, do not start a duplicate.
+REM 1) If OUR server is already running, do not start a duplicate.
+REM    Require the response body to contain "num_cranes" so an
+REM    unrelated HTTP server on this port isn't mistaken for ours
+REM    (we hit this in practice when a different project's server
+REM    was already listening on 127.0.0.1:%PORT%).
 REM ------------------------------------------------------------
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-  "$url='%READY_URL%'; $ok=$false; for($i=1; $i -le 3; $i++){ try { $r=Invoke-WebRequest -UseBasicParsing -Uri $url -TimeoutSec 3; if($r.StatusCode -eq 200){ $ok=$true; break } } catch { Start-Sleep -Milliseconds 500 } }; if($ok){ exit 0 } else { exit 1 }" >nul 2>nul
+  "$url='%READY_URL%'; $ok=$false; for($i=1; $i -le 3; $i++){ try { $r=Invoke-WebRequest -UseBasicParsing -Uri $url -TimeoutSec 3; if($r.StatusCode -eq 200 -and $r.Content -match 'num_cranes'){ $ok=$true; break } } catch { Start-Sleep -Milliseconds 500 } }; if($ok){ exit 0 } else { exit 1 }" >nul 2>nul
 
 if %ERRORLEVEL% EQU 0 (
   echo [INFO] Server is already running.
 ) else (
+  REM ----------------------------------------------------------
+  REM Before spawning a new server, make sure port %PORT% isn't
+  REM held by some unrelated process. Otherwise app.py would fail
+  REM to bind silently in the new console and the readiness probe
+  REM below would spend 60s talking to a stranger.
+  REM
+  REM Note: PowerShell calls below are intentionally on a single
+  REM line. CMD's `^` line-continuation has been observed to break
+  REM tokenization when it sits inside a nested `else (... if (...))`
+  REM block, so we avoid it here.
+  REM ----------------------------------------------------------
+  call :CheckPortFree
+  if errorlevel 2 (
+    echo.
+    echo [ERROR] Port %PORT% is already in use by another program ^(not the crane dashboard^).
+    echo [ERROR] Listening processes:
+    call :ListPortHolders
+    echo.
+    echo [ERROR] Stop that program, or change PORT in Start.bat, then try again.
+    pause
+    exit /b 1
+  )
+
   echo [INFO] Starting server in a new window...
   echo [INFO] Keep the server window open while using the dashboard.
   echo.
@@ -61,7 +88,7 @@ if %ERRORLEVEL% EQU 0 (
 
   echo [INFO] Waiting for server readiness...
   powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-    "$url='%READY_URL%'; $ok=$false; for($i=1; $i -le 60; $i++){ try { $r=Invoke-WebRequest -UseBasicParsing -Uri $url -TimeoutSec 3; if($r.StatusCode -eq 200){ $ok=$true; break } } catch { Start-Sleep -Milliseconds 1000 } }; if($ok){ exit 0 } else { exit 1 }"
+    "$url='%READY_URL%'; $ok=$false; for($i=1; $i -le 60; $i++){ try { $r=Invoke-WebRequest -UseBasicParsing -Uri $url -TimeoutSec 3; if($r.StatusCode -eq 200 -and $r.Content -match 'num_cranes'){ $ok=$true; break } } catch { Start-Sleep -Milliseconds 1000 } }; if($ok){ exit 0 } else { exit 1 }"
 
   if errorlevel 1 (
     echo.
@@ -84,3 +111,18 @@ echo   1. Go to the "Crane RL Dashboard Server" window
 echo   2. Press Ctrl+C, or close that window
 echo.
 pause
+goto :eof
+
+REM ============================================================
+REM Subroutines
+REM ============================================================
+
+:CheckPortFree
+REM Sets ERRORLEVEL=2 if something is listening on %PORT%, 0 otherwise.
+powershell -NoProfile -ExecutionPolicy Bypass -Command "if (Get-NetTCPConnection -State Listen -LocalPort %PORT% -ErrorAction SilentlyContinue) { exit 2 } else { exit 0 }"
+goto :eof
+
+:ListPortHolders
+REM Prints "  PID <pid>  <name>  <cmdline>" for each listener on %PORT%.
+powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-NetTCPConnection -State Listen -LocalPort %PORT% -ErrorAction SilentlyContinue | ForEach-Object { $pid2 = $_.OwningProcess; $p = Get-Process -Id $pid2 -ErrorAction SilentlyContinue; $cmd = (Get-CimInstance Win32_Process -Filter ('ProcessId=' + $pid2) -ErrorAction SilentlyContinue).CommandLine; '  PID {0}  {1}  {2}' -f $pid2, $p.ProcessName, $cmd }"
+goto :eof
