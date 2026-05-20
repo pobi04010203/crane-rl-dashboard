@@ -4,5 +4,6 @@ __pycache__/
 *.pyo
 dashboard_server.log
 dashboard_server.pid
+codex_server.log
 .claude/
 python_mappo/dashboard_runs/

@@ -9,6 +9,7 @@
     "eval:pytorch-mappo": "python3 -m python_mappo.evaluate --model python_mappo/outputs/pytorch_mappo_model.pt --seed-start 201 --seed-count 30",
     "experiment:pytorch-mappo": "python3 -m python_mappo.experiments --episodes 300 500 --outroot python_mappo/outputs_experiments",
     "sweep:pytorch-reward": "python3 -m python_mappo.reward_sweep --episodes 120 --outroot python_mappo/outputs_sweep",
+    "auto-reward": "python3 -m python_mappo.auto_reward_opt --layout site.json --n-trials 30 --outroot python_mappo/auto_reward_runs",
     "repeat:pytorch-mappo": "python3 -m python_mappo.repeated_validation --episodes 120 --outroot python_mappo/outputs_repeated",
     "curriculum:pytorch-mappo": "python3 -m python_mappo.curriculum --episodes 60 90 120 --outdir python_mappo/outputs_curriculum",
     "curriculum:stabilize": "python3 -m python_mappo.curriculum --episodes 90 150 210 --outdir python_mappo/outputs_curriculum_stable"

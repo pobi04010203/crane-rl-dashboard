@@ -1,0 +1,1202 @@
+{
+  "result": {
+    "done": 24,
+    "total": 24,
+    "makespan": 320.065,
+    "reward": 436.5471992492676,
+    "softInter": 3,
+    "hardExecuted": 0,
+    "hardMask": 22,
+    "hardInter": 22,
+    "restrictedMask": 0,
+    "restrictedExecuted": 0,
+    "restrictedZones": [],
+    "travelTotal": 9.32822258246495,
+    "setupTotal": 110.0,
+    "moveTotal": 93.2822258246495,
+    "restrictedDetourDistance": 0.0,
+    "actualLiftRadiusAvg": 14.834710214218935,
+    "softInterferenceRadiusAvg": 18.0,
+    "actualDangerRadiusAvg": 18.0,
+    "events": [
+      {
+        "craneId": "C1",
+        "craneIndex": 0,
+        "liftId": "L16",
+        "liftIndex": 15,
+        "start": 0.0,
+        "finish": 25.0,
+        "travel": 0.0,
+        "setup": 0.0,
+        "duration": 25.0,
+        "fromX": 20.0,
+        "fromY": 30.0,
+        "toX": 20.0,
+        "toY": 30.0,
+        "radiusCenterX": 20.0,
+        "radiusCenterY": 30.0,
+        "liftX": 20.0,
+        "liftY": 20.0,
+        "actualLiftRadius": 10.0,
+        "craneRadius": 18.0,
+        "dangerRadius": 18.0,
+        "sameRadius": true,
+        "softConflict": 0,
+        "hardMask": 0,
+        "restrictedMask": 0,
+        "restrictedViolation": false,
+        "move": 0.0,
+        "directMove": 0.0,
+        "restrictedDetourDistance": 0.0,
+        "movePath": [
+          {
+            "x": 20.0,
+            "y": 30.0
+          },
+          {
+            "x": 20.0,
+            "y": 30.0
+          }
+        ]
+      },
+      {
+        "craneId": "C2",
+        "craneIndex": 1,
+        "liftId": "L22",
+        "liftIndex": 21,
+        "start": 0.0,
+        "finish": 25.0,
+        "travel": 0.0,
+        "setup": 0.0,
+        "duration": 25.0,
+        "fromX": 50.0,
+        "fromY": 50.0,
+        "toX": 50.0,
+        "toY": 50.0,
+        "radiusCenterX": 50.0,
+        "radiusCenterY": 50.0,
+        "liftX": 65.0,
+        "liftY": 45.0,
+        "actualLiftRadius": 15.811388300841896,
+        "craneRadius": 18.0,
+        "dangerRadius": 18.0,
+        "sameRadius": true,
+        "softConflict": 0,
+        "hardMask": 0,
+        "restrictedMask": 0,
+        "restrictedViolation": false,
+        "move": 0.0,
+        "directMove": 0.0,
+        "restrictedDetourDistance": 0.0,
+        "movePath": [
+          {
+            "x": 50.0,
+            "y": 50.0
+          },
+          {
+            "x": 50.0,
+            "y": 50.0
+          }
+        ]
+      },
+      {
+        "craneId": "C3",
+        "craneIndex": 2,
+        "liftId": "L10",
+        "liftIndex": 9,
+        "start": 0.0,
+        "finish": 25.0,
+        "travel": 0.0,
+        "setup": 0.0,
+        "duration": 25.0,
+        "fromX": 80.0,
+        "fromY": 30.0,
+        "toX": 80.0,
+        "toY": 30.0,
+        "radiusCenterX": 80.0,
+        "radiusCenterY": 30.0,
+        "liftX": 80.0,
+        "liftY": 20.0,
+        "actualLiftRadius": 10.0,
+        "craneRadius": 18.0,
+        "dangerRadius": 18.0,
+        "sameRadius": true,
+        "softConflict": 0,
+        "hardMask": 0,
+        "restrictedMask": 0,
+        "restrictedViolation": false,
+        "move": 0.0,
+        "directMove": 0.0,
+        "restrictedDetourDistance": 0.0,
+        "movePath": [
+          {
+            "x": 80.0,
+            "y": 30.0
+          },
+          {
+            "x": 80.0,
+            "y": 30.0
+          }
+        ]
+      },
+      {
+        "craneId": "C1",
+        "craneIndex": 0,
+        "liftId": "L17",
+        "liftIndex": 16,
+        "start": 25.0,
+        "finish": 50.0,
+        "travel": 0.0,
+        "setup": 0.0,
+        "duration": 25.0,
+        "fromX": 20.0,
+        "fromY": 30.0,
+        "toX": 20.0,
+        "toY": 30.0,
+        "radiusCenterX": 20.0,
+        "radiusCenterY": 30.0,
+        "liftX": 15.0,
+        "liftY": 40.0,
+        "actualLiftRadius": 11.180339887498949,
+        "craneRadius": 18.0,
+        "dangerRadius": 18.0,
+        "sameRadius": true,
+        "softConflict": 0,
+        "hardMask": 0,
+        "restrictedMask": 0,
+        "restrictedViolation": false,
+        "move": 0.0,
+        "directMove": 0.0,
+        "restrictedDetourDistance": 0.0,
+        "movePath": [
+          {
+            "x": 20.0,
+            "y": 30.0
+          },
+          {
+            "x": 20.0,
+            "y": 30.0
+          }
+        ]
+      },
+      {
+        "craneId": "C2",
+        "craneIndex": 1,
+        "liftId": "L19",
+        "liftIndex": 18,
+        "start": 25.0,
+        "finish": 50.0,
+        "travel": 0.0,
+        "setup": 0.0,
+        "duration": 25.0,
+        "fromX": 50.0,
+        "fromY": 50.0,
+        "toX": 50.0,
+        "toY": 50.0,
+        "radiusCenterX": 50.0,
+        "radiusCenterY": 50.0,
+        "liftX": 35.0,
+        "liftY": 50.0,
+        "actualLiftRadius": 15.0,
+        "craneRadius": 18.0,
+        "dangerRadius": 18.0,
+        "sameRadius": true,
+        "softConflict": 0,
+        "hardMask": 0,
+        "restrictedMask": 0,
+        "restrictedViolation": false,
+        "move": 0.0,
+        "directMove": 0.0,
+        "restrictedDetourDistance": 0.0,
+        "movePath": [
+          {
+            "x": 50.0,
+            "y": 50.0
+          },
+          {
+            "x": 50.0,
+            "y": 50.0
+          }
+        ]
+      },
+      {
+        "craneId": "C3",
+        "craneIndex": 2,
+        "liftId": "L24",
+        "liftIndex": 23,
+        "start": 25.0,
+        "finish": 50.0,
+        "travel": 0.0,
+        "setup": 0.0,
+        "duration": 25.0,
+        "fromX": 80.0,
+        "fromY": 30.0,
+        "toX": 80.0,
+        "toY": 30.0,
+        "radiusCenterX": 80.0,
+        "radiusCenterY": 30.0,
+        "liftX": 85.0,
+        "liftY": 40.0,
+        "actualLiftRadius": 11.180339887498949,
+        "craneRadius": 18.0,
+        "dangerRadius": 18.0,
+        "sameRadius": true,
+        "softConflict": 0,
+        "hardMask": 0,
+        "restrictedMask": 0,
+        "restrictedViolation": false,
+        "move": 0.0,
+        "directMove": 0.0,
+        "restrictedDetourDistance": 0.0,
+        "movePath": [
+          {
+            "x": 80.0,
+            "y": 30.0
+          },
+          {
+            "x": 80.0,
+            "y": 30.0
+          }
+        ]
+      },
+      {
+        "craneId": "C1",
+        "craneIndex": 0,
+        "liftId": "L18",
+        "liftIndex": 17,
+        "start": 50.0,
+        "finish": 75.0,
+        "travel": 0.0,
+        "setup": 0.0,
+        "duration": 25.0,
+        "fromX": 20.0,
+        "fromY": 30.0,
+        "toX": 20.0,
+        "toY": 30.0,
+        "radiusCenterX": 20.0,
+        "radiusCenterY": 30.0,
+        "liftX": 25.0,
+        "liftY": 45.0,
+        "actualLiftRadius": 15.811388300841896,
+        "craneRadius": 18.0,
+        "dangerRadius": 18.0,
+        "sameRadius": true,
+        "softConflict": 0,
+        "hardMask": 0,
+        "restrictedMask": 0,
+        "restrictedViolation": false,
+        "move": 0.0,
+        "directMove": 0.0,
+        "restrictedDetourDistance": 0.0,
+        "movePath": [
+          {
+            "x": 20.0,
+            "y": 30.0
+          },
+          {
+            "x": 20.0,
+            "y": 30.0
+          }
+        ]
+      },
+      {
+        "craneId": "C2",
+        "craneIndex": 1,
+        "liftId": "L20",
+        "liftIndex": 19,
+        "start": 50.0,
+        "finish": 75.0,
+        "travel": 0.0,
+        "setup": 0.0,
+        "duration": 25.0,
+        "fromX": 50.0,
+        "fromY": 50.0,
+        "toX": 50.0,
+        "toY": 50.0,
+        "radiusCenterX": 50.0,
+        "radiusCenterY": 50.0,
+        "liftX": 45.0,
+        "liftY": 45.0,
+        "actualLiftRadius": 7.0710678118654755,
+        "craneRadius": 18.0,
+        "dangerRadius": 18.0,
+        "sameRadius": true,
+        "softConflict": 0,
+        "hardMask": 0,
+        "restrictedMask": 0,
+        "restrictedViolation": false,
+        "move": 0.0,
+        "directMove": 0.0,
+        "restrictedDetourDistance": 0.0,
+        "movePath": [
+          {
+            "x": 50.0,
+            "y": 50.0
+          },
+          {
+            "x": 50.0,
+            "y": 50.0
+          }
+        ]
+      },
+      {
+        "craneId": "C3",
+        "craneIndex": 2,
+        "liftId": "L11",
+        "liftIndex": 10,
+        "start": 50.0,
+        "finish": 85.00277563773199,
+        "travel": 0.0027756377319948047,
+        "setup": 10.0,
+        "duration": 25.0,
+        "fromX": 80.0,
+        "fromY": 30.0,
+        "toX": 79.98460353205412,
+        "toY": 29.976905298081185,
+        "radiusCenterX": 79.98460353205412,
+        "radiusCenterY": 29.976905298081185,
+        "liftX": 70.0,
+        "liftY": 15.0,
+        "actualLiftRadius": 18.0,
+        "craneRadius": 18.0,
+        "dangerRadius": 18.0,
+        "sameRadius": false,
+        "softConflict": 0,
+        "hardMask": 0,
+        "restrictedMask": 0,
+        "restrictedViolation": false,
+        "move": 0.027756377319948046,
+        "directMove": 0.027756377319948046,
+        "restrictedDetourDistance": 0.0,
+        "movePath": [
+          {
+            "x": 80.0,
+            "y": 30.0
+          },
+          {
+            "x": 79.98460353205412,
+            "y": 29.976905298081185
+          }
+        ]
+      },
+      {
+        "craneId": "C1",
+        "craneIndex": 0,
+        "liftId": "L15",
+        "liftIndex": 14,
+        "start": 75.0,
+        "finish": 110.002775637732,
+        "travel": 0.0027756377319948047,
+        "setup": 10.0,
+        "duration": 25.0,
+        "fromX": 20.0,
+        "fromY": 30.0,
+        "toX": 20.015396467945877,
+        "toY": 29.976905298081185,
+        "radiusCenterX": 20.015396467945877,
+        "radiusCenterY": 29.976905298081185,
+        "liftX": 30.0,
+        "liftY": 15.0,
+        "actualLiftRadius": 18.0,
+        "craneRadius": 18.0,
+        "dangerRadius": 18.0,
+        "sameRadius": false,
+        "softConflict": 0,
+        "hardMask": 0,
+        "restrictedMask": 0,
+        "restrictedViolation": false,
+        "move": 0.027756377319948046,
+        "directMove": 0.027756377319948046,
+        "restrictedDetourDistance": 0.0,
+        "movePath": [
+          {
+            "x": 20.0,
+            "y": 30.0
+          },
+          {
+            "x": 20.015396467945877,
+            "y": 29.976905298081185
+          }
+        ]
+      },
+      {
+        "craneId": "C2",
+        "craneIndex": 1,
+        "liftId": "L21",
+        "liftIndex": 20,
+        "start": 75.0,
+        "finish": 100.0,
+        "travel": 0.0,
+        "setup": 0.0,
+        "duration": 25.0,
+        "fromX": 50.0,
+        "fromY": 50.0,
+        "toX": 50.0,
+        "toY": 50.0,
+        "radiusCenterX": 50.0,
+        "radiusCenterY": 50.0,
+        "liftX": 55.0,
+        "liftY": 50.0,
+        "actualLiftRadius": 5.0,
+        "craneRadius": 18.0,
+        "dangerRadius": 18.0,
+        "sameRadius": true,
+        "softConflict": 0,
+        "hardMask": 0,
+        "restrictedMask": 0,
+        "restrictedViolation": false,
+        "move": 0.0,
+        "directMove": 0.0,
+        "restrictedDetourDistance": 0.0,
+        "movePath": [
+          {
+            "x": 50.0,
+            "y": 50.0
+          },
+          {
+            "x": 50.0,
+            "y": 50.0
+          }
+        ]
+      },
+      {
+        "craneId": "C3",
+        "craneIndex": 2,
+        "liftId": "L12",
+        "liftIndex": 11,
+        "start": 85.00277563773199,
+        "finish": 120.26227549128735,
+        "travel": 0.25949985355536903,
+        "setup": 10.0,
+        "duration": 25.0,
+        "fromX": 79.98460353205412,
+        "fromY": 29.976905298081185,
+        "toX": 77.46651561814754,
+        "toY": 29.349808290144306,
+        "radiusCenterX": 77.46651561814754,
+        "radiusCenterY": 29.349808290144306,
+        "liftX": 60.0,
+        "liftY": 25.0,
+        "actualLiftRadius": 18.0,
+        "craneRadius": 18.0,
+        "dangerRadius": 18.0,
+        "sameRadius": false,
+        "softConflict": 1,
+        "hardMask": 0,
+        "restrictedMask": 0,
+        "restrictedViolation": false,
+        "move": 2.59499853555369,
+        "directMove": 2.59499853555369,
+        "restrictedDetourDistance": 0.0,
+        "movePath": [
+          {
+            "x": 79.98460353205412,
+            "y": 29.976905298081185
+          },
+          {
+            "x": 77.46651561814754,
+            "y": 29.349808290144306
+          }
+        ]
+      },
+      {
+        "craneId": "C2",
+        "craneIndex": 1,
+        "liftId": "L4",
+        "liftIndex": 3,
+        "start": 100.0,
+        "finish": 135.74950975679639,
+        "travel": 0.7495097567963922,
+        "setup": 10.0,
+        "duration": 25.0,
+        "fromX": 50.0,
+        "fromY": 50.0,
+        "toX": 48.53009043248731,
+        "toY": 57.349547837563435,
+        "radiusCenterX": 48.53009043248731,
+        "radiusCenterY": 57.349547837563435,
+        "liftX": 45.0,
+        "liftY": 75.0,
+        "actualLiftRadius": 18.000000000000004,
+        "craneRadius": 18.0,
+        "dangerRadius": 18.0,
+        "sameRadius": false,
+        "softConflict": 0,
+        "hardMask": 0,
+        "restrictedMask": 0,
+        "restrictedViolation": false,
+        "move": 7.495097567963922,
+        "directMove": 7.495097567963922,
+        "restrictedDetourDistance": 0.0,
+        "movePath": [
+          {
+            "x": 50.0,
+            "y": 50.0
+          },
+          {
+            "x": 48.53009043248731,
+            "y": 57.349547837563435
+          }
+        ]
+      },
+      {
+        "craneId": "C1",
+        "craneIndex": 0,
+        "liftId": "L14",
+        "liftIndex": 13,
+        "start": 110.002775637732,
+        "finish": 145.26227549128737,
+        "travel": 0.25949985355536936,
+        "setup": 10.0,
+        "duration": 25.0,
+        "fromX": 20.015396467945877,
+        "fromY": 29.976905298081185,
+        "toX": 22.533484381852464,
+        "toY": 29.349808290144306,
+        "radiusCenterX": 22.533484381852464,
+        "radiusCenterY": 29.349808290144306,
+        "liftX": 40.0,
+        "liftY": 25.0,
+        "actualLiftRadius": 18.0,
+        "craneRadius": 18.0,
+        "dangerRadius": 18.0,
+        "sameRadius": false,
+        "softConflict": 0,
+        "hardMask": 0,
+        "restrictedMask": 0,
+        "restrictedViolation": false,
+        "move": 2.5949985355536938,
+        "directMove": 2.5949985355536938,
+        "restrictedDetourDistance": 0.0,
+        "movePath": [
+          {
+            "x": 20.015396467945877,
+            "y": 29.976905298081185
+          },
+          {
+            "x": 22.533484381852464,
+            "y": 29.349808290144306
+          }
+        ]
+      },
+      {
+        "craneId": "C3",
+        "craneIndex": 2,
+        "liftId": "L13",
+        "liftIndex": 12,
+        "start": 120.26227549128735,
+        "finish": 156.36370340744242,
+        "travel": 1.101427916155068,
+        "setup": 10.0,
+        "duration": 25.0,
+        "fromX": 77.46651561814754,
+        "fromY": 29.349808290144306,
+        "toX": 67.03979197187239,
+        "toY": 25.800473218222212,
+        "radiusCenterX": 67.03979197187239,
+        "radiusCenterY": 25.800473218222212,
+        "liftX": 50.0,
+        "liftY": 20.0,
+        "actualLiftRadius": 17.999999999999996,
+        "craneRadius": 18.0,
+        "dangerRadius": 18.0,
+        "sameRadius": false,
+        "softConflict": 0,
+        "hardMask": 0,
+        "restrictedMask": 0,
+        "restrictedViolation": false,
+        "move": 11.01427916155068,
+        "directMove": 11.01427916155068,
+        "restrictedDetourDistance": 0.0,
+        "movePath": [
+          {
+            "x": 77.46651561814754,
+            "y": 29.349808290144306
+          },
+          {
+            "x": 67.03979197187239,
+            "y": 25.800473218222212
+          }
+        ]
+      },
+      {
+        "craneId": "C2",
+        "craneIndex": 1,
+        "liftId": "L3",
+        "liftIndex": 2,
+        "start": 135.74950975679639,
+        "finish": 160.74950975679639,
+        "travel": 0.0,
+        "setup": 0.0,
+        "duration": 25.0,
+        "fromX": 48.53009043248731,
+        "fromY": 57.349547837563435,
+        "toX": 48.53009043248731,
+        "toY": 57.349547837563435,
+        "radiusCenterX": 48.53009043248731,
+        "radiusCenterY": 57.349547837563435,
+        "liftX": 35.0,
+        "liftY": 65.0,
+        "actualLiftRadius": 15.543254659208767,
+        "craneRadius": 18.0,
+        "dangerRadius": 18.0,
+        "sameRadius": true,
+        "softConflict": 0,
+        "hardMask": 0,
+        "restrictedMask": 0,
+        "restrictedViolation": false,
+        "move": 0.0,
+        "directMove": 0.0,
+        "restrictedDetourDistance": 0.0,
+        "movePath": [
+          {
+            "x": 48.53009043248731,
+            "y": 57.349547837563435
+          },
+          {
+            "x": 48.53009043248731,
+            "y": 57.349547837563435
+          }
+        ]
+      },
+      {
+        "craneId": "C3",
+        "craneIndex": 2,
+        "liftId": "L9",
+        "liftIndex": 8,
+        "start": 156.36370340744242,
+        "finish": 192.89955149924288,
+        "travel": 1.5358480918004582,
+        "setup": 10.0,
+        "duration": 25.0,
+        "fromX": 67.03979197187239,
+        "fromY": 25.800473218222212,
+        "toX": 77.61083439254467,
+        "toY": 36.942106772107294,
+        "radiusCenterX": 77.61083439254467,
+        "radiusCenterY": 36.942106772107294,
+        "liftX": 90.0,
+        "liftY": 50.0,
+        "actualLiftRadius": 18.0,
+        "craneRadius": 18.0,
+        "dangerRadius": 18.0,
+        "sameRadius": false,
+        "softConflict": 1,
+        "hardMask": 0,
+        "restrictedMask": 0,
+        "restrictedViolation": false,
+        "move": 15.358480918004583,
+        "directMove": 15.358480918004583,
+        "restrictedDetourDistance": 0.0,
+        "movePath": [
+          {
+            "x": 67.03979197187239,
+            "y": 25.800473218222212
+          },
+          {
+            "x": 77.61083439254467,
+            "y": 36.942106772107294
+          }
+        ]
+      },
+      {
+        "craneId": "C2",
+        "craneIndex": 1,
+        "liftId": "L5",
+        "liftIndex": 4,
+        "start": 160.74950975679639,
+        "finish": 185.74950975679639,
+        "travel": 0.0,
+        "setup": 0.0,
+        "duration": 25.0,
+        "fromX": 48.53009043248731,
+        "fromY": 57.349547837563435,
+        "toX": 48.53009043248731,
+        "toY": 57.349547837563435,
+        "radiusCenterX": 48.53009043248731,
+        "radiusCenterY": 57.349547837563435,
+        "liftX": 55.0,
+        "liftY": 70.0,
+        "actualLiftRadius": 14.20892922516993,
+        "craneRadius": 18.0,
+        "dangerRadius": 18.0,
+        "sameRadius": true,
+        "softConflict": 1,
+        "hardMask": 0,
+        "restrictedMask": 0,
+        "restrictedViolation": false,
+        "move": 0.0,
+        "directMove": 0.0,
+        "restrictedDetourDistance": 0.0,
+        "movePath": [
+          {
+            "x": 48.53009043248731,
+            "y": 57.349547837563435
+          },
+          {
+            "x": 48.53009043248731,
+            "y": 57.349547837563435
+          }
+        ]
+      },
+      {
+        "craneId": "C3",
+        "craneIndex": 2,
+        "liftId": "L23",
+        "liftIndex": 22,
+        "start": 192.89955149924288,
+        "finish": 217.89955149924288,
+        "travel": 0.0,
+        "setup": 0.0,
+        "duration": 25.0,
+        "fromX": 77.61083439254467,
+        "fromY": 36.942106772107294,
+        "toX": 77.61083439254467,
+        "toY": 36.942106772107294,
+        "radiusCenterX": 77.61083439254467,
+        "radiusCenterY": 36.942106772107294,
+        "liftX": 75.0,
+        "liftY": 50.0,
+        "actualLiftRadius": 13.31634453505692,
+        "craneRadius": 18.0,
+        "dangerRadius": 18.0,
+        "sameRadius": true,
+        "softConflict": 0,
+        "hardMask": 0,
+        "restrictedMask": 0,
+        "restrictedViolation": false,
+        "move": 0.0,
+        "directMove": 0.0,
+        "restrictedDetourDistance": 0.0,
+        "movePath": [
+          {
+            "x": 77.61083439254467,
+            "y": 36.942106772107294
+          },
+          {
+            "x": 77.61083439254467,
+            "y": 36.942106772107294
+          }
+        ]
+      },
+      {
+        "craneId": "C2",
+        "craneIndex": 1,
+        "liftId": "L1",
+        "liftIndex": 0,
+        "start": 185.74950975679639,
+        "finish": 222.31297799817483,
+        "travel": 1.5634682413784464,
+        "setup": 10.0,
+        "duration": 25.0,
+        "fromX": 48.53009043248731,
+        "fromY": 57.349547837563435,
+        "toX": 32.94402635826354,
+        "toY": 58.58157902795283,
+        "radiusCenterX": 32.94402635826354,
+        "radiusCenterY": 58.58157902795283,
+        "liftX": 15.0,
+        "liftY": 60.0,
+        "actualLiftRadius": 18.0,
+        "craneRadius": 18.0,
+        "dangerRadius": 18.0,
+        "sameRadius": false,
+        "softConflict": 0,
+        "hardMask": 0,
+        "restrictedMask": 0,
+        "restrictedViolation": false,
+        "move": 15.634682413784464,
+        "directMove": 15.634682413784464,
+        "restrictedDetourDistance": 0.0,
+        "movePath": [
+          {
+            "x": 48.53009043248731,
+            "y": 57.349547837563435
+          },
+          {
+            "x": 32.94402635826354,
+            "y": 58.58157902795283
+          }
+        ]
+      },
+      {
+        "craneId": "C3",
+        "craneIndex": 2,
+        "liftId": "L8",
+        "liftIndex": 7,
+        "start": 217.89955149924288,
+        "finish": 254.0010082725935,
+        "travel": 1.1014567733506355,
+        "setup": 10.0,
+        "duration": 25.0,
+        "fromX": 77.61083439254467,
+        "fromY": 36.942106772107294,
+        "toX": 80.41592409179337,
+        "toY": 47.593499832884284,
+        "radiusCenterX": 80.41592409179337,
+        "radiusCenterY": 47.593499832884284,
+        "liftX": 85.0,
+        "liftY": 65.0,
+        "actualLiftRadius": 17.999999999999996,
+        "craneRadius": 18.0,
+        "dangerRadius": 18.0,
+        "sameRadius": false,
+        "softConflict": 0,
+        "hardMask": 0,
+        "restrictedMask": 0,
+        "restrictedViolation": false,
+        "move": 11.014567733506356,
+        "directMove": 11.014567733506356,
+        "restrictedDetourDistance": 0.0,
+        "movePath": [
+          {
+            "x": 77.61083439254467,
+            "y": 36.942106772107294
+          },
+          {
+            "x": 80.41592409179337,
+            "y": 47.593499832884284
+          }
+        ]
+      },
+      {
+        "craneId": "C2",
+        "craneIndex": 1,
+        "liftId": "L2",
+        "liftIndex": 1,
+        "start": 222.31297799817483,
+        "finish": 247.31297799817483,
+        "travel": 0.0,
+        "setup": 0.0,
+        "duration": 25.0,
+        "fromX": 32.94402635826354,
+        "fromY": 58.58157902795283,
+        "toX": 32.94402635826354,
+        "toY": 58.58157902795283,
+        "radiusCenterX": 32.94402635826354,
+        "radiusCenterY": 58.58157902795283,
+        "liftX": 25.0,
+        "liftY": 70.0,
+        "actualLiftRadius": 13.909992533271634,
+        "craneRadius": 18.0,
+        "dangerRadius": 18.0,
+        "sameRadius": true,
+        "softConflict": 0,
+        "hardMask": 0,
+        "restrictedMask": 0,
+        "restrictedViolation": false,
+        "move": 0.0,
+        "directMove": 0.0,
+        "restrictedDetourDistance": 0.0,
+        "movePath": [
+          {
+            "x": 32.94402635826354,
+            "y": 58.58157902795283
+          },
+          {
+            "x": 32.94402635826354,
+            "y": 58.58157902795283
+          }
+        ]
+      },
+      {
+        "craneId": "C2",
+        "craneIndex": 1,
+        "liftId": "L6",
+        "liftIndex": 5,
+        "start": 247.31297799817483,
+        "finish": 284.3682785092317,
+        "travel": 2.0553005110568656,
+        "setup": 10.0,
+        "duration": 25.0,
+        "fromX": 32.94402635826354,
+        "fromY": 58.58157902795283,
+        "toX": 50.03339690650783,
+        "toY": 69.99996040798484,
+        "radiusCenterX": 50.03339690650783,
+        "radiusCenterY": 69.99996040798484,
+        "liftX": 65.0,
+        "liftY": 80.0,
+        "actualLiftRadius": 18.0,
+        "craneRadius": 18.0,
+        "dangerRadius": 18.0,
+        "sameRadius": false,
+        "softConflict": 0,
+        "hardMask": 0,
+        "restrictedMask": 0,
+        "restrictedViolation": false,
+        "move": 20.553005110568655,
+        "directMove": 20.553005110568655,
+        "restrictedDetourDistance": 0.0,
+        "movePath": [
+          {
+            "x": 32.94402635826354,
+            "y": 58.58157902795283
+          },
+          {
+            "x": 50.03339690650783,
+            "y": 69.99996040798484
+          }
+        ]
+      },
+      {
+        "craneId": "C2",
+        "craneIndex": 1,
+        "liftId": "L7",
+        "liftIndex": 6,
+        "start": 284.3682785092317,
+        "finish": 320.06493881858404,
+        "travel": 0.6966603093523559,
+        "setup": 10.0,
+        "duration": 25.0,
+        "fromX": 50.03339690650783,
+        "fromY": 69.99996040798484,
+        "toX": 57.00000000002263,
+        "toY": 69.99997145561733,
+        "radiusCenterX": 57.00000000002263,
+        "radiusCenterY": 69.99997145561733,
+        "liftX": 75.0,
+        "liftY": 70.0,
+        "actualLiftRadius": 18.000000000000004,
+        "craneRadius": 18.0,
+        "dangerRadius": 18.0,
+        "sameRadius": false,
+        "softConflict": 0,
+        "hardMask": 0,
+        "restrictedMask": 0,
+        "restrictedViolation": false,
+        "move": 6.966603093523559,
+        "directMove": 6.966603093523559,
+        "restrictedDetourDistance": 0.0,
+        "movePath": [
+          {
+            "x": 50.03339690650783,
+            "y": 69.99996040798484
+          },
+          {
+            "x": 57.00000000002263,
+            "y": 69.99997145561733
+          }
+        ]
+      }
+    ],
+    "cranes": [
+      {
+        "id": "C1",
+        "x": 20.0,
+        "y": 30.0,
+        "setup_x": 22.533484381852464,
+        "setup_y": 29.349808290144306,
+        "available": 145.26227549128737,
+        "jobs": 5,
+        "type": "default"
+      },
+      {
+        "id": "C2",
+        "x": 50.0,
+        "y": 50.0,
+        "setup_x": 57.00000000002263,
+        "setup_y": 69.99997145561733,
+        "available": 320.06493881858404,
+        "jobs": 11,
+        "type": "default"
+      },
+      {
+        "id": "C3",
+        "x": 80.0,
+        "y": 30.0,
+        "setup_x": 80.41592409179337,
+        "setup_y": 47.593499832884284,
+        "available": 254.0010082725935,
+        "jobs": 8,
+        "type": "default"
+      }
+    ],
+    "layout": {
+      "cranes": [
+        {
+          "id": "C1",
+          "x": 20,
+          "y": 30,
+          "type": "default"
+        },
+        {
+          "id": "C2",
+          "x": 50,
+          "y": 50,
+          "type": "default"
+        },
+        {
+          "id": "C3",
+          "x": 80,
+          "y": 30,
+          "type": "default"
+        }
+      ],
+      "lifts": [
+        {
+          "id": "L1",
+          "x": 15,
+          "y": 60
+        },
+        {
+          "id": "L2",
+          "x": 25,
+          "y": 70
+        },
+        {
+          "id": "L3",
+          "x": 35,
+          "y": 65
+        },
+        {
+          "id": "L4",
+          "x": 45,
+          "y": 75
+        },
+        {
+          "id": "L5",
+          "x": 55,
+          "y": 70
+        },
+        {
+          "id": "L6",
+          "x": 65,
+          "y": 80
+        },
+        {
+          "id": "L7",
+          "x": 75,
+          "y": 70
+        },
+        {
+          "id": "L8",
+          "x": 85,
+          "y": 65
+        },
+        {
+          "id": "L9",
+          "x": 90,
+          "y": 50
+        },
+        {
+          "id": "L10",
+          "x": 80,
+          "y": 20
+        },
+        {
+          "id": "L11",
+          "x": 70,
+          "y": 15
+        },
+        {
+          "id": "L12",
+          "x": 60,
+          "y": 25
+        },
+        {
+          "id": "L13",
+          "x": 50,
+          "y": 20
+        },
+        {
+          "id": "L14",
+          "x": 40,
+          "y": 25
+        },
+        {
+          "id": "L15",
+          "x": 30,
+          "y": 15
+        },
+        {
+          "id": "L16",
+          "x": 20,
+          "y": 20
+        },
+        {
+          "id": "L17",
+          "x": 15,
+          "y": 40
+        },
+        {
+          "id": "L18",
+          "x": 25,
+          "y": 45
+        },
+        {
+          "id": "L19",
+          "x": 35,
+          "y": 50
+        },
+        {
+          "id": "L20",
+          "x": 45,
+          "y": 45
+        },
+        {
+          "id": "L21",
+          "x": 55,
+          "y": 50
+        },
+        {
+          "id": "L22",
+          "x": 65,
+          "y": 45
+        },
+        {
+          "id": "L23",
+          "x": 75,
+          "y": 50
+        },
+        {
+          "id": "L24",
+          "x": 85,
+          "y": 40
+        }
+      ],
+      "restrictedZones": []
+    }
+  },
+  "score": {
+    "totalScore": 80.33,
+    "grade": "A",
+    "weightsSum": 100,
+    "counts": {
+      "numCranes": 3,
+      "numLifts": 24
+    },
+    "categories": {
+      "completion": {
+        "weight": 25.0,
+        "score": 100.0,
+        "weighted": 25.0,
+        "detail": "완료 24/24 → 100 × 24/24 = 100.0"
+      },
+      "makespan": {
+        "weight": 30.0,
+        "score": 81.24,
+        "weighted": 24.37,
+        "detail": "makespan 320.1분 (하한 200.0, 상한 840.0) → 100 × (840.0−320.1) / (840.0−200.0) = 81.2"
+      },
+      "softInterference": {
+        "weight": 25.0,
+        "score": 87.5,
+        "weighted": 21.88,
+        "detail": "soft 간섭 3건 → 100 × (1 − 3/24) = 87.5"
+      },
+      "jobBalance": {
+        "weight": 10.0,
+        "score": 45.45,
+        "weighted": 4.55,
+        "detail": "양중 개수 [C1:5, C2:11, C3:8] → 100 × (5/11) / (8/8) = 45.5"
+      },
+      "timeBalance": {
+        "weight": 10.0,
+        "score": 45.39,
+        "weighted": 4.54,
+        "detail": "작업 시간 [C1:145, C2:320, C3:254] → 100 × 145/320 = 45.4"
+      }
+    }
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "bestTrial": 0,
+  "bestScore": 84.62,
+  "bestReward": {
+    "r_single": 19.352465823520763,
+    "r_all": 475.8500101408589,
+    "r_same": 14.66667944204696,
+    "p_idle": -2.006707579014817,
+    "p_inter_soft": -8.439813595575634,
+    "p_time": -0.8440054796637974,
+    "p_move": -0.47095819391590027
+  },
+  "bestModelPath": "C:\\Users\\wf\\바탕 화면\\crane_rl_dash(평가 반영 보상 함수 계수 자동화)\\python_mappo\\auto_reward_runs\\auto_reward_20260520_012537\\trial_0000\\pytorch_mappo_model.pt",
+  "bestTrialDir": "C:\\Users\\wf\\바탕 화면\\crane_rl_dash(평가 반영 보상 함수 계수 자동화)\\python_mappo\\auto_reward_runs\\auto_reward_20260520_012537\\trial_0000",
+  "completedTrials": 1
+}

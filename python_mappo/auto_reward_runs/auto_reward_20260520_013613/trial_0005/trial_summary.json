@@ -1,0 +1,63 @@
+{
+  "trial": 5,
+  "reward": {
+    "r_single": 40.6114700577066,
+    "r_all": 159.26074689495164,
+    "r_same": 2.0436750687270386,
+    "p_idle": -1.5788348674392156,
+    "p_inter_soft": -5.5984750626039865,
+    "p_time": -0.8779617651552212,
+    "p_move": -0.2524115449443649
+  },
+  "score": {
+    "totalScore": 81.13,
+    "grade": "A",
+    "weightsSum": 100,
+    "counts": {
+      "numCranes": 3,
+      "numLifts": 12
+    },
+    "categories": {
+      "completion": {
+        "weight": 25.0,
+        "score": 100.0,
+        "weighted": 25.0,
+        "detail": "완료 12/12 → 100 × 12/12 = 100.0"
+      },
+      "makespan": {
+        "weight": 30.0,
+        "score": 70.5,
+        "weighted": 21.15,
+        "detail": "makespan 194.4분 (하한 100.0, 상한 420.0) → 100 × (420.0−194.4) / (420.0−100.0) = 70.5"
+      },
+      "softInterference": {
+        "weight": 25.0,
+        "score": 100.0,
+        "weighted": 25.0,
+        "detail": "soft 간섭 0건 → 100 × (1 − 0/12) = 100.0"
+      },
+      "jobBalance": {
+        "weight": 10.0,
+        "score": 50.0,
+        "weighted": 5.0,
+        "detail": "양중 개수 [C1:3, C2:3, C3:6] → 100 × (3/6) / (4/4) = 50.0"
+      },
+      "timeBalance": {
+        "weight": 10.0,
+        "score": 49.83,
+        "weighted": 4.98,
+        "detail": "작업 시간 [C1:107, C2:97, C3:194] → 100 × 97/194 = 49.8"
+      }
+    }
+  },
+  "siteResult": {
+    "done": 12,
+    "total": 12,
+    "makespan": 194.396,
+    "softInter": 0
+  },
+  "elapsedSec": 19.64425277709961,
+  "modelPath": "C:\\Users\\wf\\바탕 화면\\crane_rl_dash(평가 반영 보상 함수 계수 자동화)\\python_mappo\\auto_reward_runs\\auto_reward_20260520_013613\\trial_0005\\pytorch_mappo_model.pt",
+  "episodes": 5,
+  "anchor": true
+}

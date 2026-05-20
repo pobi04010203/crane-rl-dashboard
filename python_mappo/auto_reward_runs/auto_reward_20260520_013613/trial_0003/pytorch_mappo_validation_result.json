@@ -1,0 +1,406 @@
+{
+  "config": {
+    "num_cranes": 3,
+    "num_lifts": 12,
+    "fixed_duration": 25.0,
+    "setup_time": 10.0,
+    "crane_radius": 18.0,
+    "candidate_k": 5,
+    "max_steps": 220,
+    "base_seed": 101,
+    "seed_runs": 10,
+    "train_episodes": 150,
+    "seen_seed_start": 101,
+    "seen_seed_count": 10,
+    "validation_seed_start": 201,
+    "validation_seed_count": 20,
+    "unseen_seed_start": 301,
+    "unseen_seed_count": 30,
+    "reward": {
+      "r_single": 7.83519917195005,
+      "r_all": 153.15087778225688,
+      "r_same": 7.390600681544464,
+      "p_idle": -2.71965007891482,
+      "p_inter_soft": -2.1482403860698636,
+      "p_time": -0.8003262178416403,
+      "p_move": -0.2428827807931942
+    },
+    "mappo": {
+      "gamma": 0.92,
+      "gae_lambda": 0.95,
+      "actor_lr": 0.001,
+      "critic_lr": 0.002,
+      "clip_eps": 0.2,
+      "entropy_coef": 0.01,
+      "value_coef": 0.5,
+      "max_grad_norm": 0.5,
+      "update_epochs": 4,
+      "minibatch_size": 256,
+      "hidden_dim": 96,
+      "eps_start": 0.35,
+      "eps_end": 0.05
+    },
+    "anchor_layout": {
+      "cranes": [
+        {
+          "id": "C1",
+          "x": 15,
+          "y": 20
+        },
+        {
+          "id": "C2",
+          "x": 75,
+          "y": 25
+        },
+        {
+          "id": "C3",
+          "x": 45,
+          "y": 80
+        }
+      ],
+      "lifts": [
+        {
+          "id": "L1",
+          "x": 15,
+          "y": 42
+        },
+        {
+          "id": "L2",
+          "x": 35,
+          "y": 42
+        },
+        {
+          "id": "L3",
+          "x": 55,
+          "y": 42
+        },
+        {
+          "id": "L4",
+          "x": 75,
+          "y": 42
+        },
+        {
+          "id": "L5",
+          "x": 15,
+          "y": 58
+        },
+        {
+          "id": "L6",
+          "x": 35,
+          "y": 58
+        },
+        {
+          "id": "L7",
+          "x": 55,
+          "y": 58
+        },
+        {
+          "id": "L8",
+          "x": 75,
+          "y": 58
+        },
+        {
+          "id": "L9",
+          "x": 15,
+          "y": 74
+        },
+        {
+          "id": "L10",
+          "x": 35,
+          "y": 74
+        },
+        {
+          "id": "L11",
+          "x": 55,
+          "y": 74
+        },
+        {
+          "id": "L12",
+          "x": 75,
+          "y": 74
+        }
+      ],
+      "restrictedZones": [
+        {
+          "id": "RZ1",
+          "type": "rect",
+          "x1": 40,
+          "y1": 40,
+          "x2": 60,
+          "y2": 60
+        }
+      ]
+    },
+    "anchor_jitter": 5.0
+  },
+  "elapsedSec": 19.742531538009644,
+  "trainEpisodes": 5,
+  "plannedEpisodes": 5,
+  "abortedDueToNan": false,
+  "lastEpisode": 5,
+  "selection": {
+    "validationAware": true,
+    "seenStart": 101,
+    "seenCount": 10,
+    "validationStart": 201,
+    "validationCount": 20,
+    "unseenStart": 301,
+    "unseenCount": 30,
+    "evalInterval": 5,
+    "skipFinalEval": true,
+    "representativeSaved": false
+  },
+  "trainSummary": {
+    "best": {
+      "ep": 2,
+      "seed": 102,
+      "makespan": 158.954,
+      "done": 12,
+      "total": 12,
+      "reward": -33.58816146850586,
+      "soft": 0,
+      "hardExecuted": 0,
+      "hardMask": 6,
+      "restrictedMask": 0,
+      "restrictedExecuted": 0,
+      "restrictedDetourDistance": 0.0,
+      "move": 89.27616694569208,
+      "travel": 8.92761669456921,
+      "setup": 60.0
+    },
+    "bestCheckpointSeen": {
+      "n": 10,
+      "completeRate": 100.0,
+      "makespan": 174.82059999999998,
+      "makespanSd": 17.231716514613396,
+      "reward": -66.47518510818482,
+      "soft": 0.1,
+      "hardExecuted": 0.0,
+      "hardMask": 6.3,
+      "travel": 8.192263850339648,
+      "setup": 81.0,
+      "move": 81.92263850339647,
+      "restrictedMask": 0.0,
+      "restrictedExecuted": 0.0,
+      "restrictedDetourDistance": 0.3203314636805423,
+      "actualLiftRadius": 16.487781896246833,
+      "actualDangerRadius": 18.0,
+      "ep": 5,
+      "selectionScore": 172.168825,
+      "validation": {
+        "mappo": {
+          "n": 20,
+          "completeRate": 100.0,
+          "makespan": 171.03235,
+          "makespanSd": 14.720676544490065,
+          "reward": -77.38663959503174,
+          "soft": 0.05,
+          "hardExecuted": 0.0,
+          "hardMask": 5.4,
+          "travel": 7.819466542763275,
+          "setup": 90.0,
+          "move": 78.19466542763273,
+          "restrictedMask": 0.0,
+          "restrictedExecuted": 0.0,
+          "restrictedDetourDistance": 0.0,
+          "actualLiftRadius": 16.77512412194119,
+          "actualDangerRadius": 18.0
+        },
+        "nearest": {
+          "n": 20,
+          "completeRate": 100.0,
+          "makespan": 175.3702,
+          "makespanSd": 16.405895722574854,
+          "reward": -83.29396190643311,
+          "soft": 0.0,
+          "hardExecuted": 0.0,
+          "hardMask": 5.0,
+          "travel": 7.999290524107456,
+          "setup": 93.0,
+          "move": 79.99290524107457,
+          "restrictedMask": 0.0,
+          "restrictedExecuted": 0.0,
+          "restrictedDetourDistance": 0.0,
+          "actualLiftRadius": 16.834377448932297,
+          "actualDangerRadius": 18.0
+        },
+        "radiusPriority": {
+          "n": 20,
+          "completeRate": 100.0,
+          "makespan": 175.3702,
+          "makespanSd": 16.405895722574854,
+          "reward": -83.29396190643311,
+          "soft": 0.0,
+          "hardExecuted": 0.0,
+          "hardMask": 5.0,
+          "travel": 7.999290524107456,
+          "setup": 93.0,
+          "move": 79.99290524107457,
+          "restrictedMask": 0.0,
+          "restrictedExecuted": 0.0,
+          "restrictedDetourDistance": 0.0,
+          "actualLiftRadius": 16.834377448932297,
+          "actualDangerRadius": 18.0
+        },
+        "random": {
+          "n": 20,
+          "completeRate": 100.0,
+          "makespan": 169.70774999999998,
+          "makespanSd": 25.902012346292704,
+          "reward": -66.21790022850037,
+          "soft": 0.8,
+          "hardExecuted": 0.0,
+          "hardMask": 6.55,
+          "travel": 9.84772787130167,
+          "setup": 75.5,
+          "move": 98.47727871301672,
+          "restrictedMask": 0.0,
+          "restrictedExecuted": 0.0,
+          "restrictedDetourDistance": 0.7773948876707162,
+          "actualLiftRadius": 15.278477175995937,
+          "actualDangerRadius": 18.0
+        }
+      },
+      "validationMakespan": 171.03235,
+      "validationNearestMakespan": 175.3702
+    },
+    "first10": {
+      "n": 5,
+      "completeRate": 100.0,
+      "makespan": 173.4014,
+      "makespanSd": 17.94718881162172,
+      "reward": -60.202528190612796,
+      "soft": 0.0,
+      "hardExecuted": 0.0,
+      "hardMask": 7.2,
+      "travel": 9.316401618327916,
+      "setup": 74.0,
+      "move": 93.16401618327916,
+      "restrictedMask": 0.0,
+      "restrictedExecuted": 0.0,
+      "restrictedDetourDistance": 0.7601759826201633,
+      "actualLiftRadius": 0.0,
+      "actualDangerRadius": 0.0
+    },
+    "last20": {
+      "n": 5,
+      "completeRate": 100.0,
+      "makespan": 173.4014,
+      "makespanSd": 17.94718881162172,
+      "reward": -60.202528190612796,
+      "soft": 0.0,
+      "hardExecuted": 0.0,
+      "hardMask": 7.2,
+      "travel": 9.316401618327916,
+      "setup": 74.0,
+      "move": 93.16401618327916,
+      "restrictedMask": 0.0,
+      "restrictedExecuted": 0.0,
+      "restrictedDetourDistance": 0.7601759826201633,
+      "actualLiftRadius": 0.0,
+      "actualDangerRadius": 0.0
+    },
+    "modelStats": {
+      "updates": 20,
+      "actorShareMode": "sharedAcrossTypes",
+      "craneTypes": [
+        "default"
+      ],
+      "defaultCraneType": "default",
+      "actorDim": 17,
+      "criticDim": 14
+    }
+  },
+  "learningCurve": [
+    {
+      "ep": 1,
+      "seed": 101,
+      "makespan": 169.281,
+      "done": 12,
+      "total": 12,
+      "reward": -59.41246223449707,
+      "soft": 0,
+      "hardExecuted": 0,
+      "hardMask": 5,
+      "restrictedMask": 0,
+      "restrictedExecuted": 0,
+      "restrictedDetourDistance": 0.0,
+      "move": 73.90548570594072,
+      "travel": 7.390548570594071,
+      "setup": 80.0
+    },
+    {
+      "ep": 2,
+      "seed": 102,
+      "makespan": 158.954,
+      "done": 12,
+      "total": 12,
+      "reward": -33.58816146850586,
+      "soft": 0,
+      "hardExecuted": 0,
+      "hardMask": 6,
+      "restrictedMask": 0,
+      "restrictedExecuted": 0,
+      "restrictedDetourDistance": 0.0,
+      "move": 89.27616694569208,
+      "travel": 8.92761669456921,
+      "setup": 60.0
+    },
+    {
+      "ep": 3,
+      "seed": 103,
+      "makespan": 208.088,
+      "done": 12,
+      "total": 12,
+      "reward": -98.91850090026855,
+      "soft": 0,
+      "hardExecuted": 0,
+      "hardMask": 9,
+      "restrictedMask": 0,
+      "restrictedExecuted": 0,
+      "restrictedDetourDistance": 2.868038889651128,
+      "move": 123.30924090300545,
+      "travel": 12.330924090300543,
+      "setup": 90.0
+    },
+    {
+      "ep": 4,
+      "seed": 104,
+      "makespan": 160.256,
+      "done": 12,
+      "total": 12,
+      "reward": -56.27772617340088,
+      "soft": 0,
+      "hardExecuted": 0,
+      "hardMask": 6,
+      "restrictedMask": 0,
+      "restrictedExecuted": 0,
+      "restrictedDetourDistance": 0.9328410234496882,
+      "move": 95.0250327937659,
+      "travel": 9.50250327937659,
+      "setup": 70.0
+    },
+    {
+      "ep": 5,
+      "seed": 105,
+      "makespan": 170.428,
+      "done": 12,
+      "total": 12,
+      "reward": -52.8157901763916,
+      "soft": 0,
+      "hardExecuted": 0,
+      "hardMask": 10,
+      "restrictedMask": 0,
+      "restrictedExecuted": 0,
+      "restrictedDetourDistance": 0.0,
+      "move": 84.30415456799165,
+      "travel": 8.430415456799164,
+      "setup": 70.0
+    }
+  ],
+  "seen": null,
+  "validation": null,
+  "unseen": null,
+  "representative": {},
+  "modelPath": "C:\\Users\\wf\\바탕 화면\\crane_rl_dash(평가 반영 보상 함수 계수 자동화)\\python_mappo\\auto_reward_runs\\auto_reward_20260520_013613\\trial_0003\\pytorch_mappo_model.pt"
+}

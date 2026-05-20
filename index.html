@@ -44,6 +44,7 @@
     .badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;margin:1px 2px 1px 0;line-height:1.6;border:1px solid transparent;white-space:nowrap}
     .badge-single{background:#1e3a8a;color:#bfdbfe;border-color:#3b82f6}
     .badge-curr{background:#581c87;color:#e9d5ff;border-color:#a855f7}
+    .badge-auto{background:#064e3b;color:#a7f3d0;border-color:#10b981}
     .badge-level{background:#0c4a6e;color:#bae6fd;border-color:#0284c7}
     .badge-type{background:#14532d;color:#bbf7d0;border-color:#16a34a}
     .badge-spec{background:#1f2937;color:#cbd5e1;border-color:#475569}
@@ -52,6 +53,8 @@
     .mm-metric.dim{color:#475569;font-weight:400}
     .mm-save{width:auto;padding:6px 10px;font-size:12px;background:#334155;border-color:#475569}
     .mm-save.dirty{background:#1d4ed8;border-color:#2563eb}
+    .progress-track{height:12px;border:1px solid var(--line);border-radius:999px;background:#0b1220;overflow:hidden}
+    .progress-fill{height:100%;width:0;background:linear-gradient(90deg,#38bdf8,#22c55e);transition:width .2s}
   </style>
 </head>
 <body>
@@ -63,6 +66,7 @@
   <nav class="tabs">
     <button class="tab-btn active" id="tabBtn-model" onclick="showTab('model')">모델 기준</button>
     <button class="tab-btn" id="tabBtn-train" onclick="showTab('train')">강화학습 관리</button>
+    <button class="tab-btn" id="tabBtn-autoReward" onclick="showTab('autoReward')">보상 계수 자동 탐색</button>
     <button class="tab-btn" id="tabBtn-models" onclick="showTab('models'); refreshModelManager()">모델 관리</button>
     <button class="tab-btn" id="tabBtn-plan" onclick="showTab('plan')">AI 양중계획 생성</button>
     <button class="tab-btn" id="tabBtn-results" onclick="showTab('results')">결과/Replay</button>
@@ -235,13 +239,98 @@
   </section>
 
 
+  <section data-tab="autoReward">
+    <h2>보상 계수 자동 탐색</h2>
+    <p class="note">현재 "AI 양중계획 생성" 탭의 크레인·양중물·제한구역 배치를 기준 layout으로 사용해 Optuna가 7개 보상 계수를 탐색합니다. 각 trial은 새 MAPPO 모델을 학습한 뒤 같은 현장 layout으로 스케줄을 만들고 채점합니다.</p>
+    <details class="section" open>
+      <summary>실행 설정 <span class="hint">현장 layout · trial · episodes · anchor</span></summary>
+      <div class="grid">
+        <label>Trials<input id="arTrials" type="number" value="30" min="1"></label>
+        <label>Episodes / trial<input id="arEpisodes" type="number" value="150" min="1"></label>
+        <label>Anchor jitter ±좌표<input id="arAnchorJitter" type="number" step="0.5" value="5"></label>
+        <label style="display:flex;align-items:center;gap:8px;margin-top:24px"><input id="arAnchor" type="checkbox" checked onchange="syncAutoRewardLayoutInfo()" style="width:auto;margin:0"> 현재 layout 주변으로 학습 시나리오 생성</label>
+      </div>
+      <div class="row" style="margin-top:12px;align-items:center;gap:10px;flex-wrap:wrap">
+        <button class="secondary" onclick="syncAutoRewardLayoutInfo()">현재 현장 배치 확인</button>
+        <button class="good" onclick="startAutoReward()">자동 탐색 시작</button>
+        <button class="secondary" onclick="pollAutoRewardStatus()">상태 새로고침</button>
+        <button class="secondary" onclick="stopAutoReward()">중단</button>
+      </div>
+      <p id="arLayoutStatus" class="note">현장 배치 탭의 layout을 사용합니다.</p>
+    </details>
+    <details class="section" open>
+      <summary>탐색 기준 현장 <span class="hint">자동 탐색에 전달될 layout 확인</span></summary>
+      <div class="cards">
+        <div class="metric"><span>크레인</span><b id="arSiteCranes">-</b></div>
+        <div class="metric"><span>양중물</span><b id="arSiteLifts">-</b></div>
+        <div class="metric"><span>제한구역</span><b id="arSiteZones">-</b></div>
+        <div class="metric"><span>Anchor</span><b id="arSiteAnchor">-</b></div>
+      </div>
+      <div class="canvas-wrap" style="margin-top:12px">
+        <canvas id="arLayoutPreview" width="1100" height="300" style="height:300px"></canvas>
+      </div>
+      <div class="grid" style="margin-top:12px">
+        <div>
+          <h3>크레인</h3>
+          <div id="arSiteCraneList" class="mono" style="max-height:150px">-</div>
+        </div>
+        <div>
+          <h3>양중물</h3>
+          <div id="arSiteLiftList" class="mono" style="max-height:150px">-</div>
+        </div>
+        <div>
+          <h3>제한구역</h3>
+          <div id="arSiteZoneList" class="mono" style="max-height:150px">-</div>
+        </div>
+      </div>
+    </details>
+    <details class="section" open>
+      <summary>탐색 범위 <span class="hint">low < high, 양수 보상 / 음수 penalty</span></summary>
+      <div class="row" style="margin-bottom:10px">
+        <button class="secondary" onclick="resetAutoRewardSearchSpace()" style="flex:0 0 auto;width:auto;padding:6px 12px;font-size:12px">기본 탐색 범위 복원</button>
+        <span class="note">Penalty 계수(<code>p_*</code>)는 high가 반드시 0 이하이어야 합니다.</span>
+      </div>
+      <div style="overflow-x:auto">
+        <table style="min-width:760px">
+          <thead><tr><th>계수</th><th>의미</th><th>Low</th><th>High</th></tr></thead>
+          <tbody>
+            <tr><td><code>r_single</code></td><td>Lift 완료 보상</td><td><input id="arLow_r_single" type="number" step="0.1" value="1"></td><td><input id="arHigh_r_single" type="number" step="0.1" value="50"></td></tr>
+            <tr><td><code>r_all</code></td><td>전체 완료 보너스</td><td><input id="arLow_r_all" type="number" step="0.1" value="10"></td><td><input id="arHigh_r_all" type="number" step="0.1" value="500"></td></tr>
+            <tr><td><code>r_same</code></td><td>같은 setup/radius 보너스</td><td><input id="arLow_r_same" type="number" step="0.1" value="0.1"></td><td><input id="arHigh_r_same" type="number" step="0.1" value="20"></td></tr>
+            <tr><td><code>p_idle</code></td><td>Idle penalty</td><td><input id="arLow_p_idle" type="number" step="0.1" value="-5"></td><td><input id="arHigh_p_idle" type="number" step="0.1" value="0"></td></tr>
+            <tr><td><code>p_inter_soft</code></td><td>Soft interference penalty</td><td><input id="arLow_p_inter_soft" type="number" step="0.1" value="-10"></td><td><input id="arHigh_p_inter_soft" type="number" step="0.1" value="0"></td></tr>
+            <tr><td><code>p_time</code></td><td>Time penalty</td><td><input id="arLow_p_time" type="number" step="0.01" value="-1"></td><td><input id="arHigh_p_time" type="number" step="0.01" value="0"></td></tr>
+            <tr><td><code>p_move</code></td><td>Move penalty</td><td><input id="arLow_p_move" type="number" step="0.01" value="-0.5"></td><td><input id="arHigh_p_move" type="number" step="0.01" value="0"></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </details>
+    <div class="cards">
+      <div class="metric"><span>Trial</span><b id="arTrialMetric">-</b></div>
+      <div class="metric"><span>진행률</span><b id="arProgressMetric">-</b></div>
+      <div class="metric"><span>Best score</span><b id="arBestScore">-</b></div>
+      <div class="metric"><span>Best trial</span><b id="arBestTrial">-</b></div>
+    </div>
+    <div class="progress-track" style="margin-top:12px"><div id="arProgressFill" class="progress-fill"></div></div>
+    <p id="arStatus" class="note">자동 탐색 대기 중입니다.</p>
+    <div class="mono" id="arBestReward">best reward 계수가 여기에 표시됩니다.</div>
+    <div style="overflow-x:auto;margin-top:12px">
+      <table style="min-width:1320px">
+        <thead><tr><th>Trial</th><th>Total</th><th>Grade</th><th>Completion</th><th>Makespan</th><th>Soft</th><th>Job balance</th><th>Time balance</th><th>보상 계수</th><th>채점 가중합</th><th>Model</th></tr></thead>
+        <tbody id="arTrialRows"><tr><td colspan="11" class="note">완료된 trial이 없습니다.</td></tr></tbody>
+      </table>
+    </div>
+    <div id="arLog" class="mono" style="margin-top:12px">자동 탐색 로그가 여기에 표시됩니다.</div>
+  </section>
+
+
 
   <section data-tab="models">
     <h2>모델 관리</h2>
     <p class="note">지금까지 저장된 모든 <code>.pt</code> 체크포인트와 학습 메타데이터를 한곳에서 확인합니다. 별칭/메모는 같은 폴더에 <code>&lt;파일명&gt;.label.json</code> 사이드카로 저장되며, 원본 모델 파일/학습 결과는 변경하지 않습니다.</p>
     <div class="row" style="margin-top:8px;align-items:center;gap:12px;flex-wrap:wrap">
       <label>필터<input id="modelFilter" type="text" placeholder="경로/이름/별칭/메모 검색" oninput="renderModelManager()" style="min-width:280px"></label>
-      <label>종류<select id="modelKindFilter" onchange="renderModelManager()"><option value="">전체</option><option value="single">단일</option><option value="curriculum">커리큘럼</option><option value="unknown">메타 없음</option></select></label>
+      <label>종류<select id="modelKindFilter" onchange="renderModelManager()"><option value="">전체</option><option value="single">단일</option><option value="curriculum">커리큘럼</option><option value="auto_reward">자동 탐색</option><option value="unknown">메타 없음</option></select></label>
       <label>정렬<select id="modelSort" onchange="renderModelManager()"><option value="mtime">최신순</option><option value="validation">Validation makespan ↑</option><option value="best">Best makespan ↑</option><option value="size">파일 크기 ↓</option><option value="path">경로</option></select></label>
       <button class="secondary" onclick="refreshModelManager()">새로고침</button>
       <span id="modelMgrStatus" class="note" style="margin-left:auto"></span>
@@ -352,6 +441,26 @@
   </section>
 
   <section data-tab="results">
+    <h2>5b. 스케줄 채점 <span class="hint">규칙 기반 평가기</span></h2>
+    <p class="note">현재 표시 중인 스케줄(<b>currentPolicyResult</b>)을 별도의 규칙 기반 평가기로 채점합니다. 완료율 · makespan 효율 · soft 간섭 · 양중 개수 균형 · 작업 시간 균형의 5개 항목에 가중치를 곱해 0~100점을 산출합니다. (Hard 간섭과 제한구역 진입은 후보 생성 단계에서 구조적으로 차단되어 채점에서 제외. 이동량은 "어쩔 수 없는 이동"을 반영하는 산식이 정해지면 재도입 예정) 가중치는 <code>python_mappo/scorer.py</code>의 <code>DEFAULT_WEIGHTS</code>에서 조정할 수 있습니다.</p>
+    <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap">
+      <button class="good" onclick="runScoreCurrent()">현재 스케줄 채점</button>
+      <span id="scoreStatus" class="note" style="margin:0">결과를 불러오거나 양중계획을 생성한 뒤 채점 버튼을 누르세요.</span>
+    </div>
+    <div id="scorePanel" style="margin-top:12px;display:none">
+      <div class="cards">
+        <div class="metric" style="grid-column:span 2"><span>종합 점수</span><b id="sTotal" style="font-size:28px">-</b></div>
+        <div class="metric"><span>등급</span><b id="sGrade" style="font-size:24px">-</b></div>
+        <div class="metric"><span>크레인 / 양중물</span><b id="sCounts">-</b></div>
+      </div>
+      <table style="margin-top:10px">
+        <thead><tr><th style="width:22%">항목</th><th style="width:10%">가중치</th><th style="width:12%">점수</th><th style="width:12%">가중합</th><th>상세</th></tr></thead>
+        <tbody id="scoreRows"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section data-tab="results">
     <h2>6. Baseline 비교</h2>
     <table>
       <thead><tr><th>Policy</th><th>완료율</th><th>Makespan</th><th>Soft</th><th>HardExecuted</th><th>HardMask</th><th>RestrictedMask</th><th>Travel</th><th>Setup</th><th>Move</th></tr></thead>
@@ -407,7 +516,12 @@ function splitBlock(level,split){if(!level)return null; if(split==='representati
 function summaryFromSplit(block,policy){if(!block)return null; if(block[policy])return normalizeSummary(block[policy]); return normalizeSummary(block);}
 function representativeFor(level,policy){if(!level)return null; if(level.representative?.[policy])return level.representative[policy]; if(level.representative?.mappo)return level.representative.mappo; return null;}
 function renderSelection(){const level=selectedLevel(); if(!level)return; currentLevel=level; const split=$('splitSelect').value, policy=$('policySelect').value, block=splitBlock(level,split); renderCompare(level,split); let shown=summaryFromSplit(block,policy); let rep=representativeFor(level,policy); currentPolicyResult=(split==='representative'&&shown?.events)?shown:(rep||shown||{}); renderMetrics(shown||currentPolicyResult||{}); renderSchedule(currentPolicyResult||{}); setupReplay(currentPolicyResult||{}); drawReplayFrame(currentPolicyResult||{},replayTime); drawGanttChart(currentPolicyResult||{});}
-function renderMetrics(s){const total=s.total||currentLevel?.level?.num_lifts||0, done=s.done??Math.round((s.completeRate||0)/100*Math.max(1,total)); $('mComplete').textContent=s.completeRate?`${fmt(s.completeRate,1)}%`:`${done}/${total||'-'}`; $('mMakespan').textContent=fmt(s.makespan,1); $('mInterference').textContent=`S ${fmt(s.soft??s.softInter??0,1)} / EH ${fmt(s.hardExecuted??0,1)} / M ${fmt(s.hardMask??s.hardInter??0,1)}`; if($('mRestricted'))$('mRestricted').textContent=`M ${fmt(s.restrictedMask??0,1)} / E ${fmt(s.restrictedExecuted??0,1)} / D ${fmt(s.restrictedDetourDistance??0,1)}`; $('mEff').textContent=`${fmt(s.travel??s.travelTotal,1)} / ${fmt(s.setup??s.setupTotal,1)} / ${fmt(s.move??s.moveTotal,1)}`;}
+function renderMetrics(s){const total=s.total||currentLevel?.level?.num_lifts||0, done=s.done??Math.round((s.completeRate||0)/100*Math.max(1,total)); $('mComplete').textContent=s.completeRate?`${fmt(s.completeRate,1)}%`:`${done}/${total||'-'}`; $('mMakespan').textContent=fmt(s.makespan,1); $('mInterference').textContent=`S ${fmt(s.soft??s.softInter??0,1)} / EH ${fmt(s.hardExecuted??0,1)} / M ${fmt(s.hardMask??s.hardInter??0,1)}`; if($('mRestricted'))$('mRestricted').textContent=`M ${fmt(s.restrictedMask??0,1)} / E ${fmt(s.restrictedExecuted??0,1)} / D ${fmt(s.restrictedDetourDistance??0,1)}`; $('mEff').textContent=`${fmt(s.travel??s.travelTotal,1)} / ${fmt(s.setup??s.setupTotal,1)} / ${fmt(s.move??s.moveTotal,1)}`; if($('scorePanel'))$('scorePanel').style.display='none'; if($('scoreStatus'))$('scoreStatus').textContent='결과가 갱신되었습니다. 채점 버튼을 다시 누르세요.';}
+
+const SCORE_CATEGORY_LABEL={completion:'완료율',makespan:'Makespan 효율',softInterference:'Soft 간섭',jobBalance:'양중 개수 균형',timeBalance:'작업 시간 균형'};
+function _scoreColor(score){const s=+score||0; if(s>=85)return '#22c55e'; if(s>=70)return '#84cc16'; if(s>=55)return '#eab308'; if(s>=40)return '#f97316'; return '#ef4444';}
+function renderScorePanel(score){const panel=$('scorePanel'); if(!panel||!score) return; $('sTotal').textContent=fmt(score.totalScore,1); $('sTotal').style.color=_scoreColor(score.totalScore); $('sGrade').textContent=score.grade||'-'; $('sGrade').style.color=_scoreColor(score.totalScore); $('sCounts').textContent=`${score.counts?.numCranes ?? '-'} / ${score.counts?.numLifts ?? '-'}`; const tbody=$('scoreRows'); if(tbody){const order=['completion','makespan','softInterference','jobBalance','timeBalance']; const rows=order.filter(k=>score.categories?.[k]).map(k=>{const c=score.categories[k]; return `<tr><td>${SCORE_CATEGORY_LABEL[k]||k}</td><td>${fmt(c.weight,0)}</td><td style="color:${_scoreColor(c.score)};font-weight:600">${fmt(c.score,1)}</td><td>${fmt(c.weighted,2)}</td><td style="color:#94a3b8;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;white-space:normal;word-break:break-word">${c.detail||''}</td></tr>`;}); tbody.innerHTML=rows.join('');} panel.style.display='';}
+async function runScoreCurrent(){const result=currentPolicyResult; if(!result||!Array.isArray(result.events)||!result.events.length){$('scoreStatus').textContent='채점할 스케줄이 없습니다. AI 양중계획을 생성하거나 결과를 불러오세요.'; return;} $('scoreStatus').textContent='채점 중...'; try{const r=await fetch('/api/score-schedule',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({result})}); const data=await r.json(); if(!data.ok)throw new Error(data.message||'scoring failed'); renderScorePanel(data.score); $('scoreStatus').textContent=`채점 완료 — 종합 ${fmt(data.score.totalScore,1)}점 (${data.score.grade})`;}catch(e){$('scoreStatus').textContent=`채점 실패: ${e.message}`;}}
 function renderCompare(level,split){const block=splitBlock(level,split==='representative'?'unseen':split)||{}; const keys=['mappo','nearest','radiusPriority','random'].filter(k=>block[k]); $('compareRows').innerHTML=keys.length?keys.map(k=>{const s=block[k];return `<tr><td>${policyLabel(k)}</td><td>${fmt(s.completeRate,1)}%</td><td>${fmt(s.makespan,2)}</td><td>${fmt(s.soft??s.softInter??0,2)}</td><td>${fmt(s.hardExecuted??0,2)}</td><td>${fmt(s.hardMask??s.hardInter??0,2)}</td><td>${fmt(s.restrictedMask??0,2)}</td><td>${fmt(s.travel??s.travelTotal,2)}</td><td>${fmt(s.setup??s.setupTotal,2)}</td><td>${fmt(s.move??s.moveTotal,2)}</td></tr>`}).join(''):'<tr><td colspan="10" class="note">비교 summary가 없습니다.</td></tr>';}
 function renderSchedule(r){const cs=r.cranes||[]; if(cs.length&&cs.some(c=>c.schedule)){ $('scheduleText').textContent=cs.map(c=>`${c.id}\n  ${((c.schedule||[]).join('\n  '))||'(schedule text 없음)'}`).join('\n\n'); return;} const ev=r.events||[]; if(ev.length){const by={}; ev.slice().sort((a,b)=>a.start-b.start).forEach(e=>{(by[e.craneId] ||= []).push(`${e.liftId} ${fmt(e.start,1)}~${fmt(e.finish,1)}분 · travel ${fmt(e.travel,1)} setup ${fmt(e.setup,1)}${e.softConflict?' · Soft '+e.softConflict:''}${e.hardMask?' · HardMask '+e.hardMask:''}${e.restrictedMask?' · RestrictedMask '+e.restrictedMask:''}`);}); $('scheduleText').textContent=Object.keys(by).sort().map(k=>`${k}\n  ${by[k].join('\n  ')}`).join('\n\n'); return;} $('scheduleText').textContent='대표 schedule events가 없습니다. summary만 표시 중입니다.';}
 function eventCraneIds(r){return [...new Set((r.events||[]).map(e=>e.craneId))].sort();}
@@ -498,7 +612,7 @@ function drawGanttChart(r){
   ctx.fillStyle='#fb7185';ctx.fillRect(lx+202,ly,14,10); ctx.fillStyle='#cbd5e1';ctx.fillText('soft 간섭',lx+220,ly+9);
 }
 
-function showTab(name){document.querySelectorAll('[data-tab]').forEach(el=>el.classList.toggle('active',el.dataset.tab===name)); document.querySelectorAll('.tab-btn').forEach(b=>b.classList.remove('active')); const btn=$('tabBtn-'+name); if(btn)btn.classList.add('active'); if(name==='plan')drawPlanEditor();}
+function showTab(name){document.querySelectorAll('[data-tab]').forEach(el=>el.classList.toggle('active',el.dataset.tab===name)); document.querySelectorAll('.tab-btn').forEach(b=>b.classList.remove('active')); const btn=$('tabBtn-'+name); if(btn)btn.classList.add('active'); if(name==='plan')drawPlanEditor(); if(name==='autoReward')syncAutoRewardLayoutInfo();}
 let planCranes=[], planLifts=[], planRestrictedZones=[], planDrag=null;
 function clamp(v){return Math.max(0,Math.min(100,v));}
 function _nextPlanId(list, prefix){let max=0; const re=new RegExp(`^${prefix}(\\d+)$`); list.forEach(o=>{const m=re.exec(o.id||''); if(m) max=Math.max(max, +m[1]);}); return `${prefix}${max+1}`;}
@@ -597,6 +711,185 @@ async function trainFromCurrentLayout(){
   } catch(e){ $('planStatus').textContent = `학습 시작 실패: ${e.message}. 서버로 열었는지 확인하세요.`; }
 }
 async function runPlanningAgent(){applyPlanText(); const payload={modelPath:$('planModelPath').value,policy:$('planPolicy').value,candidate_k:num('planCandidateK'),max_steps:num('planMaxSteps'),fixed_duration:num('planFixedDuration'),setup_time:num('planSetupTime'),crane_radius:num('planCraneRadius'),cranes:planCranes,lifts:planLifts,restrictedZones:planRestrictedZones,r_single:num('rwSingle'),r_all:num('rwAll'),r_same:num('rwSame'),p_idle:num('rwIdle'),p_inter_soft:num('rwSoft'),p_time:num('rwTime'),p_move:num('rwMove')}; $('planStatus').textContent='현재 배치로 양중계획 생성 중...'; try{const r=await fetch('/api/plan/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}); const data=await r.json(); if(!data.ok)throw new Error(data.message||'planning failed'); currentPolicyResult=data.result; currentLevel={level:{num_lifts:planLifts.length},config:{crane_radius:payload.crane_radius}}; renderMetrics(currentPolicyResult); renderCompare({unseen:{[payload.policy]:currentPolicyResult}},'unseen'); renderSchedule(currentPolicyResult); setupReplay(currentPolicyResult); drawReplayFrame(currentPolicyResult,0); drawGanttChart(currentPolicyResult); $('planStatus').textContent=`계획 생성 완료: makespan ${fmt(currentPolicyResult.makespan,1)}, 완료 ${currentPolicyResult.done}/${currentPolicyResult.total}, HardExecuted ${currentPolicyResult.hardExecuted}, RestrictedExecuted ${currentPolicyResult.restrictedExecuted??0}`; showTab('results');}catch(e){$('planStatus').textContent=`계획 생성 실패: ${e.message}. 서버로 열었는지 확인하세요.`;}}
+
+const AUTO_REWARD_KEYS=['r_single','r_all','r_same','p_idle','p_inter_soft','p_time','p_move'];
+const AUTO_REWARD_DEFAULT_SPACE={
+  r_single:[1,50], r_all:[10,500], r_same:[0.1,20],
+  p_idle:[-5,0], p_inter_soft:[-10,0], p_time:[-1,0], p_move:[-0.5,0]
+};
+let autoRewardJobId=null, autoRewardPollTimer=null, autoRewardProgressSeen=0;
+function drawAutoRewardLayoutPreview(){
+  const cv=$('arLayoutPreview'); if(!cv)return;
+  const ctx=cv.getContext('2d');
+  ctx.clearRect(0,0,cv.width,cv.height);
+  ctx.fillStyle='#020617';ctx.fillRect(0,0,cv.width,cv.height);
+  ctx.strokeStyle='#1e293b';ctx.lineWidth=1;
+  for(let g=0;g<=100;g+=20){
+    ctx.beginPath();ctx.moveTo(sx(g,cv),0);ctx.lineTo(sx(g,cv),cv.height);ctx.stroke();
+    ctx.beginPath();ctx.moveTo(0,sy(g,cv));ctx.lineTo(cv.width,sy(g,cv));ctx.stroke();
+  }
+  drawRestrictedZones(ctx,cv,planRestrictedZones);
+  const cr=+$('planCraneRadius')?.value||18;
+  planLifts.forEach(l=>{
+    ctx.fillStyle='#f59e0b';ctx.beginPath();ctx.arc(sx(l.x,cv),sy(l.y,cv),5,0,Math.PI*2);ctx.fill();
+    ctx.fillStyle='#e5e7eb';ctx.font='11px ui-monospace,Menlo,Consolas,monospace';ctx.fillText(l.id,sx(l.x,cv)+7,sy(l.y,cv)-7);
+  });
+  planCranes.forEach((c,i)=>{
+    drawCircle(ctx,cv,c.x,c.y,cr,craneColor(i),true,.55);
+    ctx.fillStyle=craneColor(i);ctx.fillRect(sx(c.x,cv)-7,sy(c.y,cv)-7,14,14);
+    ctx.fillStyle='#e5e7eb';ctx.font='12px ui-monospace,Menlo,Consolas,monospace';ctx.fillText(c.id,sx(c.x,cv)+9,sy(c.y,cv)+4);
+  });
+}
+function _fmtSitePoint(o){return `${o.id||'-'} (${fmt(o.x,1)}, ${fmt(o.y,1)})${o.type?` · ${o.type}`:''}`;}
+function _fmtZone(z){return `${z.id||'-'} (${fmt(z.x1,1)}, ${fmt(z.y1,1)})-(${fmt(z.x2,1)}, ${fmt(z.y2,1)})`;}
+function syncAutoRewardLayoutInfo(){
+  applyPlanText();
+  const msg=`현재 layout: ${planCranes.length}크레인 · ${planLifts.length}양중물 · ${planRestrictedZones.length}제한구역`;
+  if($('arLayoutStatus')) $('arLayoutStatus').textContent=msg;
+  if($('arSiteCranes')) $('arSiteCranes').textContent=String(planCranes.length);
+  if($('arSiteLifts')) $('arSiteLifts').textContent=String(planLifts.length);
+  if($('arSiteZones')) $('arSiteZones').textContent=String(planRestrictedZones.length);
+  if($('arSiteAnchor')) $('arSiteAnchor').textContent=$('arAnchor')?.checked?'ON':'OFF';
+  if($('arSiteCraneList')) $('arSiteCraneList').textContent=planCranes.length?planCranes.map(_fmtSitePoint).join('\n'):'크레인이 없습니다.';
+  if($('arSiteLiftList')) $('arSiteLiftList').textContent=planLifts.length?planLifts.map(_fmtSitePoint).join('\n'):'양중물이 없습니다.';
+  if($('arSiteZoneList')) $('arSiteZoneList').textContent=planRestrictedZones.length?planRestrictedZones.map(_fmtZone).join('\n'):'제한구역이 없습니다.';
+  drawAutoRewardLayoutPreview();
+  return planCranes.length>0 && planLifts.length>0;
+}
+function autoRewardSearchSpace(){
+  const out={};
+  for(const k of AUTO_REWARD_KEYS){
+    const low=num(`arLow_${k}`), high=num(`arHigh_${k}`);
+    if(!Number.isFinite(low)||!Number.isFinite(high)||low>=high) throw new Error(`${k} 탐색 범위는 low < high 이어야 합니다.`);
+    if(k.startsWith('p_') && high>0) throw new Error(`${k} penalty 범위는 high가 0 이하이어야 합니다. 예: ${AUTO_REWARD_DEFAULT_SPACE[k][0]} ~ ${AUTO_REWARD_DEFAULT_SPACE[k][1]}`);
+    if(!k.startsWith('p_') && low<=0) throw new Error(`${k} 보상 범위는 low가 0보다 커야 합니다.`);
+    out[k]={kind:k.startsWith('p_')?'neg':'pos',low,high};
+  }
+  return out;
+}
+function resetAutoRewardSearchSpace(){
+  for(const [k,range] of Object.entries(AUTO_REWARD_DEFAULT_SPACE)){
+    const lo=$(`arLow_${k}`), hi=$(`arHigh_${k}`);
+    if(lo) lo.value=range[0];
+    if(hi) hi.value=range[1];
+  }
+  if($('arStatus')) $('arStatus').textContent='기본 탐색 범위를 복원했습니다.';
+}
+function autoRewardPayload(){
+  if(!syncAutoRewardLayoutInfo()) throw new Error('크레인과 양중물이 최소 1개씩 필요합니다.');
+  return {
+    layout:{cranes:planCranes,lifts:planLifts,restrictedZones:planRestrictedZones},
+    n_trials:num('arTrials')||30,
+    episodes:num('arEpisodes')||150,
+    anchor:!!$('arAnchor')?.checked,
+    anchor_jitter:num('arAnchorJitter')??5,
+    search_space:autoRewardSearchSpace()
+  };
+}
+function _relModelPath(path){
+  const s=String(path||'').replaceAll('\\','/');
+  const i=s.indexOf('python_mappo/');
+  return i>=0?s.slice(i):s;
+}
+function _catScore(cats,key){const v=cats?.[key]?.score; return Number.isFinite(+v)?fmt(+v,1):'-';}
+function _fmtRewardSet(r){
+  if(!r||!Object.keys(r).length)return '-';
+  return AUTO_REWARD_KEYS.map(k=>`${k}=${Number.isFinite(+r[k])?fmt(+r[k],3):'-'}`).join('\n');
+}
+function _fmtScoreFormula(cats){
+  const order=['completion','makespan','softInterference','jobBalance','timeBalance'];
+  const parts=order.filter(k=>cats?.[k]).map(k=>{
+    const c=cats[k];
+    return `${SCORE_CATEGORY_LABEL[k]||k}: ${fmt(c.score,1)} × ${fmt(c.weight,0)}% = ${fmt(c.weighted,2)}`;
+  });
+  return parts.length?parts.join('\n'):'-';
+}
+function renderAutoRewardTable(trials){
+  const tbody=$('arTrialRows'); if(!tbody)return;
+  const rows=(trials||[]).slice().sort((a,b)=>(+b.totalScore||0)-(+a.totalScore||0));
+  if(!rows.length){tbody.innerHTML='<tr><td colspan="11" class="note">완료된 trial이 없습니다.</td></tr>'; return;}
+  tbody.innerHTML=rows.map(t=>{
+    const cats=t.categories||{};
+    const model=_relModelPath(t.modelPath);
+    return `<tr>
+      <td>${t.trialNumber??t.trial??'-'}</td>
+      <td style="font-weight:700;color:${_scoreColor(t.totalScore)}">${fmt(t.totalScore,1)}</td>
+      <td>${_escHtml(t.grade||'-')}</td>
+      <td>${_catScore(cats,'completion')}</td>
+      <td>${_catScore(cats,'makespan')}</td>
+      <td>${_catScore(cats,'softInterference')}</td>
+      <td>${_catScore(cats,'jobBalance')}</td>
+      <td>${_catScore(cats,'timeBalance')}</td>
+      <td style="font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;white-space:pre;line-height:1.55">${_escHtml(_fmtRewardSet(t.reward))}</td>
+      <td style="font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;white-space:pre;line-height:1.55">${_escHtml(_fmtScoreFormula(cats))}</td>
+      <td style="font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;word-break:break-all">${_escHtml(model)}</td>
+    </tr>`;
+  }).join('');
+}
+function renderAutoRewardStatus(j){
+  const total=+(j.totalTrials||j.nTrials||0), completed=+(j.completedTrials||0);
+  const pct=total?Math.min(100,completed/Math.max(1,total)*100):0;
+  $('arTrialMetric').textContent=total?`${j.currentTrial||completed}/${total}`:`${completed}`;
+  $('arProgressMetric').textContent=`${fmt(pct,1)}%`;
+  $('arBestScore').textContent=j.bestScore!=null?fmt(j.bestScore,1):'-';
+  $('arBestTrial').textContent=j.bestTrial!=null?j.bestTrial:'-';
+  $('arProgressFill').style.width=`${pct}%`;
+  const bestReward=j.bestReward||{};
+  $('arBestReward').textContent=Object.keys(bestReward).length?JSON.stringify(bestReward,null,2):'best reward 계수가 아직 없습니다.';
+  $('arStatus').textContent=`${j.jobId} · ${j.running?'실행 중':'종료'} · exit=${j.exitCode??'-'} · completed ${completed}/${total||'?'} · ${j.message||''}`;
+  $('arLog').textContent=(j.logTail||[]).join('\n') || j.command || '';
+  renderAutoRewardTable(j.recentTrials||[]);
+}
+async function startAutoReward(){
+  try{
+    const payload=autoRewardPayload();
+    autoRewardProgressSeen=0;
+    renderAutoRewardTable([]);
+    $('arStatus').textContent='보상 계수 자동 탐색 시작 중...';
+    const r=await fetch('/api/auto-reward/start',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+    const data=await r.json();
+    if(!data.ok) throw new Error(data.message||'auto reward start failed');
+    autoRewardJobId=data.job.jobId;
+    renderAutoRewardStatus({...data.job,completedTrials:0,recentTrials:[]});
+    if(autoRewardPollTimer) clearInterval(autoRewardPollTimer);
+    autoRewardPollTimer=setInterval(pollAutoRewardStatus,3000);
+    await pollAutoRewardStatus();
+  }catch(e){
+    $('arStatus').textContent=`자동 탐색 시작 실패: ${e.message}`;
+  }
+}
+async function pollAutoRewardStatus(){
+  try{
+    const sinceQ=`since=${autoRewardProgressSeen||0}`;
+    const url=autoRewardJobId?`/api/auto-reward/status?jobId=${encodeURIComponent(autoRewardJobId)}&${sinceQ}`:`/api/auto-reward/status?${sinceQ}`;
+    const r=await fetch(url);
+    const data=await r.json();
+    if(!data.ok) throw new Error(data.message||'status failed');
+    const j=data.job;
+    autoRewardJobId=j.jobId;
+    autoRewardProgressSeen=j.progressTotal||autoRewardProgressSeen;
+    renderAutoRewardStatus(j);
+    if(!j.running){
+      if(autoRewardPollTimer){clearInterval(autoRewardPollTimer); autoRewardPollTimer=null;}
+      await loadModelList();
+      if($('modelMgrTbody')) renderModelManager();
+    }
+  }catch(e){
+    $('arStatus').textContent=`자동 탐색 상태 확인 실패: ${e.message}`;
+  }
+}
+async function stopAutoReward(){
+  if(!autoRewardJobId){$('arStatus').textContent='중단할 자동 탐색 job이 없습니다.'; return;}
+  try{
+    const r=await fetch('/api/auto-reward/stop',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({jobId:autoRewardJobId})});
+    const data=await r.json();
+    if(!data.ok) throw new Error(data.message||'stop failed');
+    $('arStatus').textContent=`중단 요청됨: ${autoRewardJobId}`;
+    await pollAutoRewardStatus();
+  }catch(e){
+    $('arStatus').textContent=`중단 실패: ${e.message}`;
+  }
+}
 
 function num(id){const v=+$((id)).value; return Number.isFinite(v)?v:null;}
 const CRANE_REWARD_KEYS=['r_single','r_all','r_same','p_idle','p_inter_soft','p_time','p_move'];
@@ -740,7 +1033,7 @@ function _collectTrainRestrictedZones(){
 function updateInitModelUI(){const sel=$('trainInitModelPath'); if(!sel)return; sel.disabled = selectedInitMode()!=='resume';}
 let _modelCache=[];
 const DEFAULT_PLAN_MODEL='python_mappo/baselines/restricted_detour_mappo_150ep_valaware_baseline/pytorch_mappo_model.pt';
-function _planOptionLabel(m){const meta=m.meta||{}; const lbl=meta.label&&meta.label.name?`[${meta.label.name}] `:''; const dim=(meta.num_cranes!=null&&meta.num_lifts!=null)?` · ${meta.num_cranes}C×${meta.num_lifts}L`:''; const k=meta.candidate_k!=null?` K=${meta.candidate_k}`:''; const val=(meta.validationMakespan!=null)?` · Val ${(+meta.validationMakespan).toFixed(1)}`:((meta.bestMakespan!=null)?` · Best ${(+meta.bestMakespan).toFixed(1)}`:''); return `${lbl}${m.path}${dim}${k}${val}`;}
+function _planOptionLabel(m){const meta=m.meta||{}; const lbl=meta.label&&meta.label.name?`[${meta.label.name}] `:''; const dim=(meta.num_cranes!=null&&meta.num_lifts!=null)?` · ${meta.num_cranes}C×${meta.num_lifts}L`:''; const k=meta.candidate_k!=null?` K=${meta.candidate_k}`:''; const val=(meta.autoRewardScore!=null)?` · Score ${(+meta.autoRewardScore).toFixed(1)}`:((meta.validationMakespan!=null)?` · Val ${(+meta.validationMakespan).toFixed(1)}`:((meta.bestMakespan!=null)?` · Best ${(+meta.bestMakespan).toFixed(1)}`:'')); return `${lbl}${m.path}${dim}${k}${val}`;}
 async function loadModelList(){try{const r=await fetch('/api/models/list'); const data=await r.json(); if(!data.ok) throw new Error(data.message||'failed'); _modelCache = data.models||[]; const sel=$('trainInitModelPath'); if(sel){const prev=sel.value; sel.innerHTML = _modelCache.length ? _modelCache.map(m=>{const dt=new Date(m.mtime*1000).toLocaleString(); const label=(m.meta&&m.meta.label&&m.meta.label.name)?` [${m.meta.label.name}]`:''; return `<option value="${m.path}">${m.path}${label} · ${dt}</option>`;}).join('') : '<option value="">(.pt 파일을 찾을 수 없음)</option>'; if(prev && _modelCache.some(m=>m.path===prev)) sel.value=prev;}
   const psel=$('planModelPath'); if(psel){const prevPlan=psel.value||DEFAULT_PLAN_MODEL; psel.innerHTML = _modelCache.length ? _modelCache.map(m=>`<option value="${m.path}">${_planOptionLabel(m)}</option>`).join('') : '<option value="">(.pt 파일을 찾을 수 없음)</option>'; if(prevPlan && _modelCache.some(m=>m.path===prevPlan)) psel.value=prevPlan; else if(_modelCache.length) psel.value=_modelCache[0].path; updatePlanModelInfo();}
   return _modelCache;}catch(e){const sel=$('trainInitModelPath'); if(sel) sel.innerHTML=`<option value="">목록 로드 실패: ${e.message}</option>`; const psel=$('planModelPath'); if(psel) psel.innerHTML=`<option value="">목록 로드 실패: ${e.message}</option>`; return [];}}
@@ -763,6 +1056,7 @@ function renderModelManager(){const tbody=$('modelMgrTbody'); if(!tbody)return; 
     const kindBadges=[];
     if(meta.kind==='single') kindBadges.push('<span class="badge badge-single">단일</span>');
     else if(meta.kind==='curriculum'){kindBadges.push('<span class="badge badge-curr">커리큘럼</span>'); if(meta.levelName) kindBadges.push(`<span class="badge badge-level">${_escHtml(meta.levelName)}</span>`);}
+    else if(meta.kind==='auto_reward'){kindBadges.push('<span class="badge badge-auto">자동 탐색</span>'); if(meta.autoRewardTrial!=null) kindBadges.push(`<span class="badge badge-level">trial ${meta.autoRewardTrial}</span>`);}
     else kindBadges.push('<span class="badge badge-unknown">메타 없음</span>');
     const typeBadges = Array.isArray(meta.craneTypes)&&meta.craneTypes.length ? meta.craneTypes.map(t=>`<span class="badge badge-type">${_escHtml(t)}</span>`).join('') : '';
     const specBadges=[];
@@ -770,6 +1064,7 @@ function renderModelManager(){const tbody=$('modelMgrTbody'); if(!tbody)return; 
     if(meta.candidate_k!=null) specBadges.push(`<span class="badge badge-spec">K=${meta.candidate_k}</span>`);
     const ep = meta.trainEpisodes ?? meta.configEpisodes;
     if(ep!=null) specBadges.push(`<span class="badge badge-spec">Episodes ${ep}</span>`);
+    if(meta.autoRewardScore!=null) specBadges.push(`<span class="badge badge-spec">Score ${(+meta.autoRewardScore).toFixed(1)}${meta.autoRewardGrade?` ${_escHtml(meta.autoRewardGrade)}`:''}</span>`);
     specBadges.push(`<span class="badge badge-spec">${_fmtBytes(m.size)}</span>`);
     const memo = lbl.memo || '';
     const best=meta.bestMakespan, val=meta.validationMakespan, un=meta.unseenMakespan;
@@ -920,7 +1215,7 @@ function mean(arr,key){const vals=arr.map(x=>+x[key]).filter(Number.isFinite); r
 function smoothSeries(data,key,window=15){return data.map((d,i)=>{const a=data.slice(Math.max(0,i-window+1),i+1); return {ep:d.ep??i+1, value:mean(a,key), raw:+d[key]};}).filter(d=>Number.isFinite(d.value));}
 function drawLineChart(canvasId,series,opts={}){const cv=$(canvasId),ctx=cv.getContext('2d'),pad=34;ctx.clearRect(0,0,cv.width,cv.height);ctx.fillStyle='#020617';ctx.fillRect(0,0,cv.width,cv.height);ctx.strokeStyle='#1e293b';ctx.lineWidth=1;for(let i=0;i<=4;i++){const y=pad+(cv.height-pad*1.6-pad)*i/4;ctx.beginPath();ctx.moveTo(pad,y);ctx.lineTo(cv.width-pad/2,y);ctx.stroke();} const flat=series.flatMap(s=>s.points.map(p=>p.value)).filter(Number.isFinite); if(!flat.length){ctx.fillStyle='#94a3b8';ctx.fillText('learningCurve 데이터가 없습니다.',pad,cv.height/2);return;} const minY=opts.minY??Math.min(...flat), maxY=opts.maxY??Math.max(...flat), span=Math.max(1e-6,maxY-minY); const maxX=Math.max(1,...series.flatMap(s=>s.points.map(p=>p.ep||1))); const x=v=>pad+(v-1)/Math.max(1,maxX-1)*(cv.width-pad*1.5); const y=v=>cv.height-pad-(v-minY)/span*(cv.height-pad*1.8); ctx.fillStyle='#94a3b8';ctx.fillText(fmt(minY,1),4,cv.height-pad);ctx.fillText(fmt(maxY,1),4,pad);ctx.fillText(`ep 1-${maxX}`,cv.width-92,cv.height-8); series.forEach((s,idx)=>{ctx.strokeStyle=s.color||craneColor(idx);ctx.lineWidth=2;ctx.beginPath();s.points.forEach((p,i)=>{if(i===0)ctx.moveTo(x(p.ep),y(p.value));else ctx.lineTo(x(p.ep),y(p.value));});ctx.stroke();ctx.fillStyle=s.color||craneColor(idx);ctx.fillText(s.label,pad+idx*130,16);});}
 function downloadCurrentEventsCsv(){const ev=currentPolicyResult?.events||[]; if(!ev.length)return; const rows=[['craneId','liftId','start','finish','radiusCenterX','radiusCenterY','liftX','liftY','actualLiftRadius','craneRadius','softInterference','hardMask']]; ev.forEach(e=>rows.push([e.craneId,e.liftId,e.start,e.finish,e.radiusCenterX,e.radiusCenterY,e.liftX,e.liftY,e.actualLiftRadius,e.craneRadius??e.dangerRadius??'',e.softConflict||0,e.hardMask||0])); const csv=rows.map(r=>r.map(v=>`"${String(v??'').replaceAll('"','""')}"`).join(',')).join('\n'); const blob=new Blob([csv],{type:'text/csv'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='pytorch_mappo_events.csv';a.click();URL.revokeObjectURL(url);}
-window.addEventListener('load',()=>{drawReplayFrame({},0); installPlanCanvasHandlers(); initPlanLayout(); loadModelList(); updateInitModelUI(); _loadCraneTypes(); renderCraneTypes(); updateSeedRunsUI(); _refreshTrainRestrictedUI(); ['trEpisodes','trBaseSeed','trValCount'].forEach(id=>{const el=$(id); if(el) el.addEventListener('input',()=>{if($('trEachEpisodeNew')?.checked) updateSeedRunsUI();});});});
+window.addEventListener('load',()=>{drawReplayFrame({},0); installPlanCanvasHandlers(); initPlanLayout(); syncAutoRewardLayoutInfo(); loadModelList(); updateInitModelUI(); _loadCraneTypes(); renderCraneTypes(); updateSeedRunsUI(); _refreshTrainRestrictedUI(); ['trEpisodes','trBaseSeed','trValCount'].forEach(id=>{const el=$(id); if(el) el.addEventListener('input',()=>{if($('trEachEpisodeNew')?.checked) updateSeedRunsUI();});});});
 </script>
 </body>
 </html>

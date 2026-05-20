@@ -10,6 +10,7 @@ os.chdir(ROOT)
 JOBS = {}
 JOBS_LOCK = threading.Lock()
 LATEST_JOB_ID = None
+LATEST_AUTO_REWARD_JOB_ID = None
 # Max retained per-job training-progress entries. A 150-episode train fits trivially;
 # a 2000-episode curriculum still fits in memory. Older entries are evicted from the
 # deque but progressTotal keeps counting, so the dashboard's "ep N/M" display stays right.
@@ -192,6 +193,21 @@ def _extract_model_meta(pt_path: Path):
             meta['craneTypes'] = _coerce_crane_types(ms)
         except Exception:
             pass
+    auto_path = d/'trial_summary.json'
+    if auto_path.exists():
+        try:
+            with open(auto_path, encoding='utf-8') as f:
+                a = json.load(f)
+            meta['kind'] = 'auto_reward'
+            meta['trainEpisodes'] = a.get('episodes')
+            meta['autoRewardTrial'] = a.get('trial')
+            meta['autoRewardScore'] = ((a.get('score') or {}).get('totalScore'))
+            meta['autoRewardGrade'] = ((a.get('score') or {}).get('grade'))
+            meta['autoRewardReward'] = a.get('reward')
+            site = a.get('siteResult') or {}
+            meta['bestMakespan'] = site.get('makespan')
+        except Exception:
+            pass
     label_path = pt_path.with_suffix('.label.json')
     if label_path.exists():
         try:
@@ -266,7 +282,7 @@ def _resolve_model_path(rel_path: str) -> Path:
 
 def _job_response_snapshot(job: dict) -> dict:
     """Return the browser-facing job fields without live deque objects."""
-    snap = {k: v for k, v in job.items() if k not in ('log', 'progress')}
+    snap = {k: v for k, v in job.items() if k not in ('log', 'progress', 'process')}
     snap.setdefault('progressTotal', 0)
     snap['progress'] = []
     return snap
@@ -287,8 +303,22 @@ def _reader(job_id, proc):
                 # count; deque retains only the last PROGRESS_RETAIN entries. Both
                 # mutations under JOBS_LOCK so the status handler sees a consistent view.
                 with JOBS_LOCK:
+                    is_auto_reward = job.get('mode') == 'auto_reward'
+                    is_auto_reward_event = parsed.get('type') in ('auto_reward_trial', 'auto_reward_done')
+                    if is_auto_reward and not is_auto_reward_event:
+                        job['latestInnerProgress'] = parsed
+                        continue
                     job['progress'].append(parsed)
                     job['progressTotal'] = job.get('progressTotal', 0) + 1
+                    if is_auto_reward and parsed.get('type') == 'auto_reward_trial':
+                        score = parsed.get('totalScore')
+                        if isinstance(score, (int, float)):
+                            current_best = job.get('bestScore')
+                            if current_best is None or float(score) > float(current_best):
+                                job['bestScore'] = float(score)
+                                job['bestTrial'] = parsed.get('trialNumber', parsed.get('trial'))
+                                job['bestReward'] = parsed.get('reward')
+                                job['bestModelPath'] = parsed.get('modelPath')
                 continue
             if text.startswith('EPISODE_LAYOUT_JSON: '):
                 # Lightweight per-episode scenario snapshot for the dashboard's live
@@ -315,9 +345,17 @@ def _reader(job_id, proc):
             result = ROOT / job['resultPath']
             job['resultExists'] = result.exists()
             if result.exists():
-                job['message'] = '학습 완료: 결과 JSON 생성됨'
+                if job.get('mode') == 'auto_reward':
+                    job['message'] = '보상 계수 자동 탐색 완료: best.json 생성됨'
+                else:
+                    job['message'] = '학습 완료: 결과 JSON 생성됨'
             else:
-                job['message'] = '학습 종료: 결과 JSON을 찾지 못함'
+                if job.get('stopRequested'):
+                    job['message'] = '사용자 요청으로 실행 중단됨'
+                elif job.get('mode') == 'auto_reward':
+                    job['message'] = '보상 계수 자동 탐색 종료: best.json을 찾지 못함'
+                else:
+                    job['message'] = '학습 종료: 결과 JSON을 찾지 못함'
 
 class Handler(SimpleHTTPRequestHandler):
     def end_headers(self):
@@ -329,6 +367,8 @@ class Handler(SimpleHTTPRequestHandler):
         if parsed.path == '/api/config':
             cfg = _read_yaml(ROOT/'python_mappo'/'config.yaml')
             return _send_json(self, cfg)
+        if parsed.path == '/api/auto-reward/status':
+            return self._handle_auto_reward_status(parsed)
         if parsed.path == '/api/train/status':
             qs = urllib.parse.parse_qs(parsed.query)
             job_id = qs.get('jobId', [LATEST_JOB_ID])[0]
@@ -342,7 +382,7 @@ class Handler(SimpleHTTPRequestHandler):
                 progress_snap = list(src['progress'])
                 progress_total = int(src.get('progressTotal', len(progress_snap)))
                 latest_layout = src.get('latestLayout')
-                job = {k: v for k, v in src.items() if k not in ('log', 'progress')}
+                job = {k: v for k, v in src.items() if k not in ('log', 'progress', 'process')}
             job['latestLayout'] = latest_layout
             job['logTail'] = log_snap[-80:]
             # Map the client's `since` (absolute lifetime count of entries it already has)
@@ -363,6 +403,12 @@ class Handler(SimpleHTTPRequestHandler):
         global LATEST_JOB_ID
         if self.path == '/api/plan/run':
             return self._handle_plan_run()
+        if self.path == '/api/score-schedule':
+            return self._handle_score_schedule()
+        if self.path == '/api/auto-reward/start':
+            return self._handle_auto_reward_start()
+        if self.path == '/api/auto-reward/stop':
+            return self._handle_auto_reward_stop()
         if self.path == '/api/curriculum/start':
             return self._handle_curriculum_start()
         if self.path == '/api/models/label':
@@ -422,6 +468,153 @@ class Handler(SimpleHTTPRequestHandler):
                 LATEST_JOB_ID = job_id
                 response = _job_response_snapshot(JOBS[job_id])
             threading.Thread(target=_reader, args=(job_id, proc), daemon=True).start()
+            return _send_json(self, {'ok': True, 'job': response})
+        except Exception as e:
+            return _send_json(self, {'ok': False, 'message': str(e)}, 500)
+
+
+    def _handle_auto_reward_status(self, parsed):
+        qs = urllib.parse.parse_qs(parsed.query)
+        job_id = qs.get('jobId', [LATEST_AUTO_REWARD_JOB_ID])[0]
+        if not job_id or job_id not in JOBS:
+            return _send_json(self, {'ok': False, 'message': '보상 계수 자동 탐색 job이 없습니다.'}, 404)
+        with JOBS_LOCK:
+            src = JOBS[job_id]
+            if src.get('mode') != 'auto_reward':
+                return _send_json(self, {'ok': False, 'message': 'auto-reward jobId가 아닙니다.'}, 400)
+            log_snap = list(src['log'])
+            progress_snap = list(src['progress'])
+            progress_total = int(src.get('progressTotal', len(progress_snap)))
+            job = {k: v for k, v in src.items() if k not in ('log', 'progress', 'process')}
+        since_abs = max(0, min(progress_total, int(qs.get('since', ['0'])[0] or 0)))
+        progress_offset = progress_total - len(progress_snap)
+        rel = max(0, since_abs - progress_offset)
+        job['progress'] = progress_snap[rel:]
+        job['progressTotal'] = progress_total
+        job['logTail'] = log_snap[-120:]
+        trial_events = [p for p in progress_snap if isinstance(p, dict) and p.get('type') == 'auto_reward_trial']
+        total_trials = int(job.get('totalTrials') or job.get('nTrials') or 0)
+        completed = len(trial_events)
+        job['completedTrials'] = completed
+        job['currentTrial'] = min(total_trials, completed + 1) if job.get('running') and total_trials else completed
+        job['recentTrials'] = trial_events[-50:]
+        if not job.get('bestScore') and job.get('resultExists'):
+            try:
+                with open(ROOT / job['resultPath'], encoding='utf-8') as f:
+                    best = json.load(f)
+                job['bestScore'] = best.get('bestScore')
+                job['bestTrial'] = best.get('bestTrial')
+                job['bestReward'] = best.get('bestReward')
+                job['bestModelPath'] = best.get('bestModelPath')
+            except Exception:
+                pass
+        return _send_json(self, {'ok': True, 'job': job})
+
+
+    def _handle_auto_reward_start(self):
+        global LATEST_AUTO_REWARD_JOB_ID
+        try:
+            n = int(self.headers.get('Content-Length', '0'))
+            payload = json.loads(self.rfile.read(n).decode('utf-8') or '{}')
+            layout = payload.get('layout') if isinstance(payload.get('layout'), dict) else {}
+            cranes = layout.get('cranes') or payload.get('cranes') or []
+            lifts = layout.get('lifts') or payload.get('lifts') or []
+            restricted_zones = (
+                layout.get('restrictedZones') or layout.get('restricted_zones') or
+                payload.get('restrictedZones') or payload.get('restricted_zones') or []
+            )
+            if not isinstance(cranes, list) or not cranes or not isinstance(lifts, list) or not lifts:
+                return _send_json(self, {'ok': False, 'message': 'layout.cranes와 layout.lifts가 필요합니다.'}, 400)
+            n_trials = max(1, int(payload.get('n_trials') or payload.get('nTrials') or 30))
+            episodes = max(1, int(payload.get('episodes') or 150))
+            anchor = payload.get('anchor', True)
+            if isinstance(anchor, str):
+                anchor = anchor.lower() not in ('0', 'false', 'no', 'off')
+            anchor_jitter = float(payload.get('anchor_jitter') or payload.get('anchorJitter') or 5.0)
+            job_id = time.strftime('auto_reward_%Y%m%d_%H%M%S')
+            outroot = ROOT/'python_mappo'/'auto_reward_runs'/job_id
+            outroot.mkdir(parents=True, exist_ok=True)
+            layout_path = outroot/'site_layout.json'
+            with open(layout_path, 'w', encoding='utf-8') as f:
+                json.dump({'cranes': cranes, 'lifts': lifts, 'restrictedZones': restricted_zones}, f, ensure_ascii=False, indent=2)
+
+            cmd = [
+                sys.executable, '-u', '-m', 'python_mappo.auto_reward_opt',
+                '--layout', str(layout_path),
+                '--n-trials', str(n_trials),
+                '--episodes', str(episodes),
+                '--outroot', str(outroot),
+                '--study-name', job_id,
+                '--anchor-jitter', str(anchor_jitter),
+            ]
+            if not anchor:
+                cmd.append('--no-anchor')
+            search_space = payload.get('search_space') or payload.get('searchSpace')
+            if isinstance(search_space, dict) and search_space:
+                search_path = outroot/'search_space.json'
+                with open(search_path, 'w', encoding='utf-8') as f:
+                    json.dump(search_space, f, ensure_ascii=False, indent=2)
+                cmd += ['--search-space', str(search_path)]
+            score_weights = payload.get('score_weights') or payload.get('scoreWeights')
+            if isinstance(score_weights, dict) and score_weights:
+                weights_path = outroot/'score_weights.json'
+                with open(weights_path, 'w', encoding='utf-8') as f:
+                    json.dump(score_weights, f, ensure_ascii=False, indent=2)
+                cmd += ['--score-weights', str(weights_path)]
+            if payload.get('device'):
+                cmd += ['--device', str(payload.get('device'))]
+
+            proc = subprocess.Popen(cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+            result_path = outroot/'best.json'
+            with JOBS_LOCK:
+                JOBS[job_id] = {
+                    'jobId': job_id,
+                    'mode': 'auto_reward',
+                    'running': True,
+                    'exitCode': None,
+                    'startedAt': time.time(),
+                    'command': ' '.join(cmd),
+                    'outdir': str(outroot.relative_to(ROOT)),
+                    'resultPath': str(result_path.relative_to(ROOT)),
+                    'resultExists': False,
+                    'message': '보상 계수 자동 탐색 실행 중',
+                    'log': deque(maxlen=400),
+                    'progress': deque(maxlen=PROGRESS_RETAIN),
+                    'progressTotal': 0,
+                    'totalTrials': n_trials,
+                    'episodes': episodes,
+                    'anchor': bool(anchor),
+                    'anchorJitter': anchor_jitter,
+                    'layoutPath': str(layout_path.relative_to(ROOT)),
+                    'process': proc,
+                }
+                LATEST_AUTO_REWARD_JOB_ID = job_id
+                response = _job_response_snapshot(JOBS[job_id])
+            threading.Thread(target=_reader, args=(job_id, proc), daemon=True).start()
+            return _send_json(self, {'ok': True, 'job': response})
+        except Exception as e:
+            return _send_json(self, {'ok': False, 'message': str(e)}, 500)
+
+
+    def _handle_auto_reward_stop(self):
+        try:
+            n = int(self.headers.get('Content-Length', '0'))
+            payload = json.loads(self.rfile.read(n).decode('utf-8') or '{}')
+            job_id = payload.get('jobId') or LATEST_AUTO_REWARD_JOB_ID
+            if not job_id or job_id not in JOBS:
+                return _send_json(self, {'ok': False, 'message': '보상 계수 자동 탐색 job이 없습니다.'}, 404)
+            with JOBS_LOCK:
+                job = JOBS[job_id]
+                if job.get('mode') != 'auto_reward':
+                    return _send_json(self, {'ok': False, 'message': 'auto-reward jobId가 아닙니다.'}, 400)
+                proc = job.get('process')
+                if not job.get('running') or proc is None:
+                    return _send_json(self, {'ok': True, 'job': _job_response_snapshot(job), 'message': '이미 종료된 job입니다.'})
+                job['stopRequested'] = True
+                job['message'] = '중단 요청됨'
+            proc.terminate()
+            with JOBS_LOCK:
+                response = _job_response_snapshot(JOBS[job_id])
             return _send_json(self, {'ok': True, 'job': response})
         except Exception as e:
             return _send_json(self, {'ok': False, 'message': str(e)}, 500)
@@ -508,6 +701,51 @@ class Handler(SimpleHTTPRequestHandler):
                 response = _job_response_snapshot(JOBS[job_id])
             threading.Thread(target=_reader, args=(job_id, proc), daemon=True).start()
             return _send_json(self, {'ok': True, 'job': response})
+        except Exception as e:
+            return _send_json(self, {'ok': False, 'message': str(e)}, 500)
+
+
+    def _handle_score_schedule(self):
+        """Rule-based scorer over a single schedule result.
+
+        Accepts: { result: <plan/run result dict>, params?: { fixed_duration, setup_time, num_cranes, num_lifts }, weights?: {...} }
+        Or:      { path: 'python_mappo/.../some_result.json' }  (relative to ROOT, .json under python_mappo/)
+        Returns: { ok, score: { totalScore, grade, categories, ... } }
+        """
+        try:
+            from python_mappo.scorer import score_schedule
+            n = int(self.headers.get('Content-Length', '0'))
+            payload = json.loads(self.rfile.read(n).decode('utf-8') or '{}')
+            result = payload.get('result')
+            rel_path = payload.get('path')
+            if not result and rel_path:
+                target = (ROOT/rel_path).resolve()
+                allowed_root = (ROOT/'python_mappo').resolve()
+                try:
+                    target.relative_to(allowed_root)
+                except ValueError:
+                    return _send_json(self, {'ok': False, 'message': 'path must be under python_mappo/'}, 400)
+                if target.suffix.lower() != '.json' or not target.exists():
+                    return _send_json(self, {'ok': False, 'message': 'JSON file not found'}, 404)
+                with open(target, encoding='utf-8') as f:
+                    loaded = json.load(f)
+                if isinstance(loaded, dict) and 'result' in loaded and 'events' not in loaded:
+                    result = loaded['result']
+                else:
+                    result = loaded
+            if not isinstance(result, dict):
+                return _send_json(self, {'ok': False, 'message': 'result dict required'}, 400)
+            params = payload.get('params') if isinstance(payload.get('params'), dict) else None
+            weights = payload.get('weights') if isinstance(payload.get('weights'), dict) else None
+            # If params not provided, fall back to the active config so makespan bounds match training.
+            if params is None:
+                try:
+                    cfg = _read_yaml(ROOT/'python_mappo'/'config.yaml')
+                    params = {'fixed_duration': cfg.get('fixed_duration'), 'setup_time': cfg.get('setup_time')}
+                except Exception:
+                    params = None
+            score = score_schedule(result, params=params, weights=weights)
+            return _send_json(self, {'ok': True, 'score': score})
         except Exception as e:
             return _send_json(self, {'ok': False, 'message': str(e)}, 500)
 
