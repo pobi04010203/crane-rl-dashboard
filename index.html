@@ -18,6 +18,13 @@
     .metric{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px}.metric span{display:block;color:var(--muted);font-size:12px}.metric b{display:block;margin-top:6px;font-size:24px}
     table{width:100%;border-collapse:collapse;overflow:hidden;border-radius:12px}th,td{border-bottom:1px solid var(--line);padding:10px;text-align:left;font-size:13px}th{color:#bfdbfe;background:#0b1220}tr:hover td{background:#172033}
     .canvas-wrap{position:relative}canvas{width:100%;height:460px;background:#020617;border:1px solid var(--line);border-radius:14px;display:block}.note{font-size:13px;color:var(--muted)}.ok{color:var(--good)}.warn{color:var(--warn)}.bad{color:var(--bad)}
+    .canvas-wrap.site{display:flex;flex-direction:column;align-items:center;gap:6px}
+    canvas.site-canvas{width:100%;max-width:720px;aspect-ratio:1/1;height:auto;cursor:grab;touch-action:none}
+    canvas.site-canvas.panning{cursor:grabbing}
+    canvas.site-canvas.preview{max-width:360px;cursor:default}
+    .site-toolbar{display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%;max-width:720px;font-size:12px;color:var(--muted)}
+    .site-toolbar .site-hint{flex:1}
+    .site-toolbar .site-reset{width:auto;padding:4px 10px;font-size:12px;background:#334155;border-color:#475569;font-weight:500;margin:0}
     .row{display:flex;gap:10px;align-items:center}.row>*{flex:1}.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre-wrap;background:#0b1220;border:1px solid var(--line);border-radius:12px;padding:12px;max-height:260px;overflow:auto}
     details.section{border:1px solid var(--line);border-radius:12px;margin:10px 0;background:rgba(11,18,32,.45)}
     details.section>summary{cursor:pointer;list-style:none;padding:12px 14px;color:#bfdbfe;font-size:15px;font-weight:600;user-select:none;display:flex;align-items:center;gap:10px}
@@ -225,7 +232,7 @@
       </div>
       <div class="chart-card" style="margin-top:12px">
         <h3>현재 학습 중인 에피소드 <span id="trainPreviewLabel" style="font-size:12px;color:#94a3b8;font-weight:normal;margin-left:6px">-</span></h3>
-        <canvas id="trainEpisodePreview" width="520" height="360" style="display:block;background:#020617;border-radius:8px"></canvas>
+        <canvas id="trainEpisodePreview" class="site-canvas preview" width="360" height="360" style="display:block;background:#020617;border-radius:8px"></canvas>
         <p class="note" style="margin-top:6px;font-size:11px">빨간 영역=제한구역, 회색 점=양중물, 컬러 원=크레인 초기 위치 + working radius. 2초마다 최신 에피소드로 갱신됩니다.</p>
       </div>
       <div class="chart-grid" style="margin-top:12px;display:grid;grid-template-columns:1fr;gap:12px">
@@ -266,8 +273,12 @@
         <div class="metric"><span>제한구역</span><b id="arSiteZones">-</b></div>
         <div class="metric"><span>Anchor</span><b id="arSiteAnchor">-</b></div>
       </div>
-      <div class="canvas-wrap" style="margin-top:12px">
-        <canvas id="arLayoutPreview" width="1100" height="300" style="height:300px"></canvas>
+      <div class="canvas-wrap site" style="margin-top:12px">
+        <canvas id="arLayoutPreview" class="site-canvas" width="720" height="720"></canvas>
+        <div class="site-toolbar">
+          <span class="site-hint">휠 = 줌 · 중간버튼/Shift+드래그 = 이동 · 더블클릭 = 보기 초기화</span>
+          <button class="site-reset" type="button" onclick="resetSiteView('arLayoutPreview')">보기 초기화</button>
+        </div>
       </div>
       <div class="grid" style="margin-top:12px">
         <div>
@@ -398,7 +409,13 @@
       <p class="note">"현재 배치로 학습 시작"은 현재 캔버스의 배치(크레인·양중물·제한구역)를 anchor 로 두고 좌표에 ±jitter 만 흔들어 학습 시나리오를 생성합니다. 제한구역은 jitter 없이 고정. Episodes·보상·MAPPO 하이퍼파라미터는 "강화학습 관리" 탭의 입력값을 사용합니다. jitter=0 이면 매 episode 동일 시나리오(과적합 위험), 5~15 권장.</p>
     </details>
     <p id="planStatus" class="note">크레인/양중물을 드래그해서 위치를 조정하세요. 좌표계는 0~100 현장 좌표입니다.</p>
-    <div class="canvas-wrap"><canvas id="planCanvas" width="1100" height="460"></canvas></div>
+    <div class="canvas-wrap site">
+      <canvas id="planCanvas" class="site-canvas" width="720" height="720"></canvas>
+      <div class="site-toolbar">
+        <span class="site-hint">휠 = 줌 · 중간버튼/Shift+드래그 = 지도 이동 · 더블클릭 = 보기 초기화 · 좌클릭 드래그 = 항목 이동 · 우클릭 = 삭제</span>
+        <button class="site-reset" type="button" onclick="resetSiteView('planCanvas')">보기 초기화</button>
+      </div>
+    </div>
     <p class="note">파란 사각형 = 크레인 최초/setup 위치, 주황 원 = 양중물, 붉은 반투명 사각형 = 크레인 진입/주행/setup 제한 구역. 양중물은 제한 구역 안에 존재할 수 있습니다. 제한구역은 네 모서리의 흰색 핸들을 드래그해 크기를 조정하고, 영역 내부를 드래그해 위치를 이동할 수 있습니다. <b>삭제</b>: 캔버스에서 항목을 <b>우클릭</b>하거나, 위 "삭제할 항목" 드롭다운에서 선택 후 <b>선택 삭제</b>를 누르세요.</p>
     <details class="section">
       <summary>현장 배치 텍스트 <span class="hint">CSV 로 크레인/양중물/제한구역 일괄 입력</span></summary>
@@ -477,7 +494,13 @@
       <label>속도<select id="speed"><option value="1">1x</option><option value="2">2x</option><option value="4">4x</option><option value="8">8x</option></select></label>
     </div>
     <p id="replayInfo" class="note">Replay 대기 중입니다.</p>
-    <div class="canvas-wrap"><canvas id="replayCanvas" width="1100" height="460"></canvas></div>
+    <div class="canvas-wrap site">
+      <canvas id="replayCanvas" class="site-canvas" width="720" height="720"></canvas>
+      <div class="site-toolbar">
+        <span class="site-hint">휠 = 줌 · 중간버튼/Shift+드래그 = 지도 이동 · 더블클릭 = 보기 초기화</span>
+        <button class="site-reset" type="button" onclick="resetSiteView('replayCanvas')">보기 초기화</button>
+      </div>
+    </div>
     <p class="note">점선 원/타원 = Soft 작업반경(craneRadius), 실선 원 = Hard 판단용 실제 양중반경(actualLiftRadius), 중심 = 크레인 setup point.</p>
   </section>
 
@@ -499,8 +522,8 @@ let pyResult=null,currentLevel=null,currentPolicyResult=null,replayTime=0,replay
 // Regenerated only when the underlying result/layout changes — every replay tick just blits
 // this onto the live canvas and then draws the dynamic crane/lift overlay on top.
 let _replayBgCanvas=null, _replayBgKey=null;
-function _replayBgCacheKey(r){const cv=$('replayCanvas'); const lifts=(r?.layout?.lifts||[]).map(l=>`${l.id}:${l.x},${l.y}`).join('|'); const zones=(r?.restrictedZones||r?.layout?.restrictedZones||[]).map(z=>`${z.id}:${z.x1},${z.y1},${z.x2},${z.y2}`).join('|'); return `${cv.width}x${cv.height}|${lifts}|${zones}`;}
-function _renderReplayBackground(r){const live=$('replayCanvas'); const key=_replayBgCacheKey(r); if(_replayBgCanvas && _replayBgKey===key) return _replayBgCanvas; _replayBgCanvas=document.createElement('canvas'); _replayBgCanvas.width=live.width; _replayBgCanvas.height=live.height; _replayBgKey=key; const ctx=_replayBgCanvas.getContext('2d'); ctx.fillStyle='#020617'; ctx.fillRect(0,0,_replayBgCanvas.width,_replayBgCanvas.height); ctx.strokeStyle='#1e293b'; ctx.lineWidth=1; for(let g=0;g<=100;g+=20){ctx.beginPath();ctx.moveTo(sx(g,_replayBgCanvas),0);ctx.lineTo(sx(g,_replayBgCanvas),_replayBgCanvas.height);ctx.stroke();ctx.beginPath();ctx.moveTo(0,sy(g,_replayBgCanvas));ctx.lineTo(_replayBgCanvas.width,sy(g,_replayBgCanvas));ctx.stroke();} drawRestrictedZones(ctx,_replayBgCanvas,r?.restrictedZones||r?.layout?.restrictedZones||[]); return _replayBgCanvas;}
+function _replayBgCacheKey(r){const cv=$('replayCanvas'); const v=_view(cv); const lifts=(r?.layout?.lifts||[]).map(l=>`${l.id}:${l.x},${l.y}`).join('|'); const zones=(r?.restrictedZones||r?.layout?.restrictedZones||[]).map(z=>`${z.id}:${z.x1},${z.y1},${z.x2},${z.y2}`).join('|'); return `${cv.width}x${cv.height}|${v.scale.toFixed(4)}|${v.panX.toFixed(3)}|${v.panY.toFixed(3)}|${lifts}|${zones}`;}
+function _renderReplayBackground(r){const live=$('replayCanvas'); const key=_replayBgCacheKey(r); if(_replayBgCanvas && _replayBgKey===key) return _replayBgCanvas; _replayBgCanvas=document.createElement('canvas'); _replayBgCanvas.width=live.width; _replayBgCanvas.height=live.height; _replayBgCanvas._view={..._view(live)}; _replayBgKey=key; const ctx=_replayBgCanvas.getContext('2d'); ctx.fillStyle='#020617'; ctx.fillRect(0,0,_replayBgCanvas.width,_replayBgCanvas.height); ctx.strokeStyle='#1e293b'; ctx.lineWidth=1; for(let g=0;g<=100;g+=20){ctx.beginPath();ctx.moveTo(sx(g,_replayBgCanvas),0);ctx.lineTo(sx(g,_replayBgCanvas),_replayBgCanvas.height);ctx.stroke();ctx.beginPath();ctx.moveTo(0,sy(g,_replayBgCanvas));ctx.lineTo(_replayBgCanvas.width,sy(g,_replayBgCanvas));ctx.stroke();} drawRestrictedZones(ctx,_replayBgCanvas,r?.restrictedZones||r?.layout?.restrictedZones||[]); return _replayBgCanvas;}
 function _invalidateReplayBg(){_replayBgCanvas=null; _replayBgKey=null;}
 const $=id=>document.getElementById(id);
 function fmt(n,d=1){return Number.isFinite(+n)?(+n).toFixed(d):'-'}
@@ -520,13 +543,60 @@ function renderMetrics(s){const total=s.total||currentLevel?.level?.num_lifts||0
 
 const SCORE_CATEGORY_LABEL={completion:'완료율',makespan:'Makespan 효율',softInterference:'Soft 간섭',jobBalance:'양중 개수 균형',timeBalance:'작업 시간 균형'};
 function _scoreColor(score){const s=+score||0; if(s>=85)return '#22c55e'; if(s>=70)return '#84cc16'; if(s>=55)return '#eab308'; if(s>=40)return '#f97316'; return '#ef4444';}
-function renderScorePanel(score){const panel=$('scorePanel'); if(!panel||!score) return; $('sTotal').textContent=fmt(score.totalScore,1); $('sTotal').style.color=_scoreColor(score.totalScore); $('sGrade').textContent=score.grade||'-'; $('sGrade').style.color=_scoreColor(score.totalScore); $('sCounts').textContent=`${score.counts?.numCranes ?? '-'} / ${score.counts?.numLifts ?? '-'}`; const tbody=$('scoreRows'); if(tbody){const order=['completion','makespan','softInterference','jobBalance','timeBalance']; const rows=order.filter(k=>score.categories?.[k]).map(k=>{const c=score.categories[k]; return `<tr><td>${SCORE_CATEGORY_LABEL[k]||k}</td><td>${fmt(c.weight,0)}</td><td style="color:${_scoreColor(c.score)};font-weight:600">${fmt(c.score,1)}</td><td>${fmt(c.weighted,2)}</td><td style="color:#94a3b8;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;white-space:normal;word-break:break-word">${c.detail||''}</td></tr>`;}); tbody.innerHTML=rows.join('');} panel.style.display='';}
+function renderScorePanel(score){const panel=$('scorePanel'); if(!panel||!score) return; $('sTotal').textContent=fmt(score.totalScore,1); $('sTotal').style.color=_scoreColor(score.totalScore); $('sGrade').textContent=score.grade||'-'; $('sGrade').style.color=_scoreColor(score.totalScore); $('sCounts').textContent=`${score.counts?.numCranes ?? '-'} / ${score.counts?.numLifts ?? '-'}`; const tbody=$('scoreRows'); if(tbody){const order=['completion','makespan','softInterference','jobBalance','timeBalance']; const rows=order.filter(k=>score.categories?.[k]).map(k=>{const c=score.categories[k]; return `<tr><td>${SCORE_CATEGORY_LABEL[k]||k}</td><td>${fmt(c.weight,0)}</td><td style="color:${_scoreColor(c.score)};font-weight:600">${fmt(c.score,1)}</td><td>${fmt(c.weighted,1)}</td><td style="color:#94a3b8;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;white-space:normal;word-break:break-word">${c.detail||''}</td></tr>`;}); tbody.innerHTML=rows.join('');} panel.style.display='';}
 async function runScoreCurrent(){const result=currentPolicyResult; if(!result||!Array.isArray(result.events)||!result.events.length){$('scoreStatus').textContent='채점할 스케줄이 없습니다. AI 양중계획을 생성하거나 결과를 불러오세요.'; return;} $('scoreStatus').textContent='채점 중...'; try{const r=await fetch('/api/score-schedule',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({result})}); const data=await r.json(); if(!data.ok)throw new Error(data.message||'scoring failed'); renderScorePanel(data.score); $('scoreStatus').textContent=`채점 완료 — 종합 ${fmt(data.score.totalScore,1)}점 (${data.score.grade})`;}catch(e){$('scoreStatus').textContent=`채점 실패: ${e.message}`;}}
 function renderCompare(level,split){const block=splitBlock(level,split==='representative'?'unseen':split)||{}; const keys=['mappo','nearest','radiusPriority','random'].filter(k=>block[k]); $('compareRows').innerHTML=keys.length?keys.map(k=>{const s=block[k];return `<tr><td>${policyLabel(k)}</td><td>${fmt(s.completeRate,1)}%</td><td>${fmt(s.makespan,2)}</td><td>${fmt(s.soft??s.softInter??0,2)}</td><td>${fmt(s.hardExecuted??0,2)}</td><td>${fmt(s.hardMask??s.hardInter??0,2)}</td><td>${fmt(s.restrictedMask??0,2)}</td><td>${fmt(s.travel??s.travelTotal,2)}</td><td>${fmt(s.setup??s.setupTotal,2)}</td><td>${fmt(s.move??s.moveTotal,2)}</td></tr>`}).join(''):'<tr><td colspan="10" class="note">비교 summary가 없습니다.</td></tr>';}
 function renderSchedule(r){const cs=r.cranes||[]; if(cs.length&&cs.some(c=>c.schedule)){ $('scheduleText').textContent=cs.map(c=>`${c.id}\n  ${((c.schedule||[]).join('\n  '))||'(schedule text 없음)'}`).join('\n\n'); return;} const ev=r.events||[]; if(ev.length){const by={}; ev.slice().sort((a,b)=>a.start-b.start).forEach(e=>{(by[e.craneId] ||= []).push(`${e.liftId} ${fmt(e.start,1)}~${fmt(e.finish,1)}분 · travel ${fmt(e.travel,1)} setup ${fmt(e.setup,1)}${e.softConflict?' · Soft '+e.softConflict:''}${e.hardMask?' · HardMask '+e.hardMask:''}${e.restrictedMask?' · RestrictedMask '+e.restrictedMask:''}`);}); $('scheduleText').textContent=Object.keys(by).sort().map(k=>`${k}\n  ${by[k].join('\n  ')}`).join('\n\n'); return;} $('scheduleText').textContent='대표 schedule events가 없습니다. summary만 표시 중입니다.';}
 function eventCraneIds(r){return [...new Set((r.events||[]).map(e=>e.craneId))].sort();}
 function craneColor(i){return ['#38bdf8','#f87171','#34d399','#fbbf24','#a78bfa','#fb7185'][i%6];}
-function sx(x,cv){return x/W*cv.width} function sy(y,cv){return y/H*cv.height}
+// Per-canvas view transform (uniform square scaling + pan in world units, origin at site center).
+// _view(cv) returns the stored transform (default identity). _unitPx is pixels per world unit and is
+// the SAME for x and y so the 0..100 site stays square regardless of canvas display size.
+function _view(cv){if(!cv._view)cv._view={scale:1,panX:0,panY:0}; return cv._view;}
+function _unitPx(cv){return Math.min(cv.width,cv.height)/W * _view(cv).scale;}
+function sx(x,cv){const v=_view(cv),s=Math.min(cv.width,cv.height)/W*v.scale;return cv.width/2 + (x - W/2 - v.panX) * s;}
+function sy(y,cv){const v=_view(cv),s=Math.min(cv.width,cv.height)/H*v.scale;return cv.height/2 + (y - H/2 - v.panY) * s;}
+function _canvasToWorld(cv,px,py){const v=_view(cv),s=Math.min(cv.width,cv.height)/W*v.scale;return {x:(px - cv.width/2)/s + W/2 + v.panX, y:(py - cv.height/2)/s + H/2 + v.panY};}
+function _redrawSiteCanvas(cv){
+  if(cv.id==='planCanvas') drawPlanEditor();
+  else if(cv.id==='replayCanvas'){_invalidateReplayBg(); drawReplayFrame(currentPolicyResult||{},replayTime);}
+  else if(cv.id==='arLayoutPreview') drawAutoRewardLayoutPreview();
+}
+function resetSiteView(id){const cv=$(id); if(!cv)return; cv._view={scale:1,panX:0,panY:0}; _redrawSiteCanvas(cv);}
+function installSiteCanvasNav(cv){
+  if(!cv||cv._navInstalled)return; cv._navInstalled=true;
+  cv.addEventListener('wheel',ev=>{
+    ev.preventDefault();
+    const rect=cv.getBoundingClientRect();
+    const px=(ev.clientX-rect.left)*(cv.width/rect.width);
+    const py=(ev.clientY-rect.top)*(cv.height/rect.height);
+    const before=_canvasToWorld(cv,px,py);
+    const v=_view(cv);
+    v.scale=Math.max(0.5,Math.min(12,v.scale*Math.exp(-ev.deltaY*0.0015)));
+    const after=_canvasToWorld(cv,px,py);
+    v.panX += (before.x-after.x); v.panY += (before.y-after.y);
+    _redrawSiteCanvas(cv);
+  },{passive:false});
+  let pan=null;
+  cv.addEventListener('mousedown',ev=>{
+    const isPan = ev.button===1 || (ev.button===0 && ev.shiftKey);
+    if(!isPan) return;
+    ev.preventDefault(); ev.stopImmediatePropagation();
+    pan={x:ev.clientX,y:ev.clientY,rect:cv.getBoundingClientRect()};
+    cv.classList.add('panning');
+  },true);
+  window.addEventListener('mousemove',ev=>{
+    if(!pan)return;
+    const v=_view(cv),s=Math.min(cv.width,cv.height)/W*v.scale;
+    const dxScreen=(ev.clientX-pan.x)*(cv.width/pan.rect.width);
+    const dyScreen=(ev.clientY-pan.y)*(cv.height/pan.rect.height);
+    v.panX -= dxScreen/s; v.panY -= dyScreen/s;
+    pan.x=ev.clientX; pan.y=ev.clientY;
+    _redrawSiteCanvas(cv);
+  });
+  window.addEventListener('mouseup',()=>{if(pan){pan=null; cv.classList.remove('panning');}});
+  cv.addEventListener('dblclick',ev=>{ev.preventDefault(); resetSiteView(cv.id);});
+}
 function setupReplay(r){_invalidateReplayBg(); const max=Math.ceil(r.makespan||Math.max(1,...(r.events||[]).map(e=>e.finish||0))); $('replaySlider').max=max; replayTime=0; $('replaySlider').value=0; updateReplayInfo(r);}
 function resetReplay(){replayTime=0; if(currentPolicyResult)drawReplayFrame(currentPolicyResult,0); $('replaySlider').value=0; updateReplayInfo(currentPolicyResult||{}); drawGanttChart(currentPolicyResult||{});}
 function setReplayTime(t){replayTime=t; drawReplayFrame(currentPolicyResult||{},t); updateReplayInfo(currentPolicyResult||{}); drawGanttChart(currentPolicyResult||{});}
@@ -556,8 +626,8 @@ function toggleReplay(){
 }
 function updateReplayInfo(r){const active=(r.events||[]).filter(e=>replayTime>=e.start&&replayTime<e.finish).map(e=>`${e.craneId}->${e.liftId}${(e.softConflict||e.interferenceLevel==='soft')?' ⚠S':''}`); $('replayInfo').textContent=`현재 ${Math.round(replayTime)} / ${Math.ceil(r.makespan||0)}분 · 진행 중: ${active.join(', ')||'없음'}`;}
 function eventPos(e,t){const path=(e.movePath&&e.movePath.length?e.movePath:[{x:e.fromX??e.radiusCenterX??0,y:e.fromY??e.radiusCenterY??0},{x:e.toX??e.radiusCenterX??0,y:e.toY??e.radiusCenterY??0}]); if(t<e.start)return {x:path[0].x,y:path[0].y,active:false}; if(t>=e.finish)return {x:path[path.length-1].x,y:path[path.length-1].y,active:false}; const travel=e.travel||0, moveEnd=e.start+travel; if(travel>0&&t<moveEnd){const total=path.slice(1).reduce((s,p,i)=>s+Math.hypot(p.x-path[i].x,p.y-path[i].y),0)||1; let remain=((t-e.start)/Math.max(.001,travel))*total; for(let i=1;i<path.length;i++){const a=path[i-1],b=path[i],seg=Math.hypot(b.x-a.x,b.y-a.y); if(remain<=seg){const u=remain/Math.max(.001,seg); return {x:a.x+(b.x-a.x)*u,y:a.y+(b.y-a.y)*u,active:true};} remain-=seg;} return {x:path[path.length-1].x,y:path[path.length-1].y,active:true};} return {x:e.toX??e.radiusCenterX??0,y:e.toY??e.radiusCenterY??0,active:true};}
-function drawCircle(ctx,cv,x,y,r,color,dashed=false,alpha=.65){ctx.save();ctx.globalAlpha=alpha;ctx.strokeStyle=color;ctx.lineWidth=2;if(dashed)ctx.setLineDash([7,5]);ctx.beginPath();ctx.ellipse(sx(x,cv),sy(y,cv),r/W*cv.width,r/H*cv.height,0,0,Math.PI*2);ctx.stroke();ctx.restore();}
-function drawRestrictedZones(ctx,cv,zones){(zones||[]).forEach(z=>{const x=Math.min(+z.x1,+z.x2), y=Math.min(+z.y1,+z.y2), w=Math.abs(+z.x2-+z.x1), h=Math.abs(+z.y2-+z.y1); const px=sx(x,cv), py=sy(y,cv), pw=w/W*cv.width, ph=h/H*cv.height; ctx.save();ctx.fillStyle='rgba(239,68,68,.24)';ctx.strokeStyle='#ef4444';ctx.lineWidth=2;ctx.fillRect(px,py,pw,ph);ctx.strokeRect(px,py,pw,ph);ctx.save();ctx.beginPath();ctx.rect(px,py,pw,ph);ctx.clip();ctx.strokeStyle='rgba(248,113,113,.55)';for(let i=-h;i<w+h;i+=6){ctx.beginPath();ctx.moveTo(sx(x+i,cv),sy(y,cv));ctx.lineTo(sx(x+i+h,cv),sy(y+h,cv));ctx.stroke();}ctx.restore();ctx.fillStyle='#fecaca';ctx.fillText(z.id||'RZ',px+6,py+16);ctx.restore();});}
+function drawCircle(ctx,cv,x,y,r,color,dashed=false,alpha=.65){ctx.save();ctx.globalAlpha=alpha;ctx.strokeStyle=color;ctx.lineWidth=2;if(dashed)ctx.setLineDash([7,5]);ctx.beginPath();ctx.arc(sx(x,cv),sy(y,cv),r*_unitPx(cv),0,Math.PI*2);ctx.stroke();ctx.restore();}
+function drawRestrictedZones(ctx,cv,zones){(zones||[]).forEach(z=>{const x=Math.min(+z.x1,+z.x2), y=Math.min(+z.y1,+z.y2), w=Math.abs(+z.x2-+z.x1), h=Math.abs(+z.y2-+z.y1); const u=_unitPx(cv); const px=sx(x,cv), py=sy(y,cv), pw=w*u, ph=h*u; ctx.save();ctx.fillStyle='rgba(239,68,68,.24)';ctx.strokeStyle='#ef4444';ctx.lineWidth=2;ctx.fillRect(px,py,pw,ph);ctx.strokeRect(px,py,pw,ph);ctx.save();ctx.beginPath();ctx.rect(px,py,pw,ph);ctx.clip();ctx.strokeStyle='rgba(248,113,113,.55)';for(let i=-h;i<w+h;i+=6){ctx.beginPath();ctx.moveTo(sx(x+i,cv),sy(y,cv));ctx.lineTo(sx(x+i+h,cv),sy(y+h,cv));ctx.stroke();}ctx.restore();ctx.fillStyle='#fecaca';ctx.fillText(z.id||'RZ',px+6,py+16);ctx.restore();});}
 function drawReplayFrame(r,t){const cv=$('replayCanvas'),ctx=cv.getContext('2d'); ctx.drawImage(_renderReplayBackground(r||{}),0,0); const _layoutLifts=r.layout?.lifts||[]; const _liftState={}; (r.events||[]).forEach(e=>{ if(t>=e.finish)_liftState[e.liftId]='done'; else if(t>=e.start)_liftState[e.liftId]='ongoing'; }); _layoutLifts.forEach(l=>{ if(_liftState[l.id])return; ctx.save();ctx.globalAlpha=.45;ctx.fillStyle='#f59e0b';ctx.beginPath();ctx.arc(sx(l.x,cv),sy(l.y,cv),5,0,Math.PI*2);ctx.fill();ctx.fillStyle='#e5e7eb';ctx.fillText(l.id,sx(l.x,cv)+7,sy(l.y,cv)-7);ctx.restore(); });
  const events=r.events||[], craneIds=eventCraneIds(r); const active=new Set(); events.forEach(e=>{const ci=Math.max(0,craneIds.indexOf(e.craneId)), color=craneColor(ci); const path=e.movePath||[]; if(path.length>1 && t>=e.start){ctx.save();ctx.strokeStyle=color;ctx.globalAlpha=.55;ctx.setLineDash([4,4]);ctx.beginPath();ctx.moveTo(sx(path[0].x,cv),sy(path[0].y,cv));for(let pi=1;pi<path.length;pi++)ctx.lineTo(sx(path[pi].x,cv),sy(path[pi].y,cv));ctx.stroke();ctx.restore();} const done=t>=e.finish, ongoing=t>=e.start&&t<e.finish; if(done||ongoing){ctx.fillStyle=color;ctx.globalAlpha=done?.55:1;ctx.beginPath();ctx.arc(sx(e.liftX??0,cv),sy(e.liftY??0,cv),ongoing?7:5,0,Math.PI*2);ctx.fill();ctx.globalAlpha=1;ctx.fillText(e.liftId||'',sx(e.liftX??0,cv)+7,sy(e.liftY??0,cv)-7);} if(ongoing){active.add(e.craneId); const cx=e.radiusCenterX??e.toX??0, cy=e.radiusCenterY??e.toY??0, actual=e.actualLiftRadius??0, cr=e.craneRadius??e.dangerRadius??currentLevel?.config?.crane_radius??18; drawCircle(ctx,cv,cx,cy,cr,color,true,.75); drawCircle(ctx,cv,cx,cy,actual,'#e5e7eb',false,.85); ctx.strokeStyle=color;ctx.beginPath();ctx.moveTo(sx(cx,cv),sy(cy,cv));ctx.lineTo(sx(e.liftX??cx,cv),sy(e.liftY??cy,cv));ctx.stroke();}});
  const _layoutCranes=r.layout?.cranes||[]; const _allCraneIds=_layoutCranes.length?_layoutCranes.map(c=>c.id):craneIds; _allCraneIds.forEach((id,i)=>{const evs=events.filter(e=>e.craneId===id).sort((a,b)=>a.start-b.start); let pos; if(evs.length){ pos=eventPos(evs[0],t); for(const e of evs){if(t>=e.start)pos=eventPos(e,t); if(t<e.start)break;} } else { const lc=_layoutCranes.find(c=>c.id===id); pos=lc?{x:+lc.x,y:+lc.y}:{x:8+i*10,y:8}; } const color=craneColor(i); ctx.fillStyle=color;ctx.beginPath();ctx.arc(sx(pos.x,cv),sy(pos.y,cv),9,0,Math.PI*2);ctx.fill();ctx.fillStyle='#e5e7eb';ctx.fillText(id,sx(pos.x,cv)+10,sy(pos.y,cv)+4);});
@@ -627,7 +697,7 @@ function refreshPlanDeleteSelect(){const sel=$('planDeleteSelect'); if(!sel)retu
 function _deletePlanItem(kind, idx){let removed=null; if(kind==='crane' && idx>=0 && idx<planCranes.length){removed={label:'크레인 '+planCranes[idx].id}; planCranes.splice(idx,1);} else if(kind==='lift' && idx>=0 && idx<planLifts.length){removed={label:'양중물 '+planLifts[idx].id}; planLifts.splice(idx,1);} else if(kind==='zone' && idx>=0 && idx<planRestrictedZones.length){removed={label:'제한구역 '+planRestrictedZones[idx].id}; planRestrictedZones.splice(idx,1);} if(removed){_refreshPlanUI(); $('planStatus').textContent=`${removed.label} 을(를) 삭제했습니다.`;} return removed;}
 function deletePlanSelection(){const sel=$('planDeleteSelect'); if(!sel||!sel.value)return; const [kind,idxStr]=sel.value.split(':'); _deletePlanItem(kind, +idxStr);}
 function clearAllPlanItems(){if(!confirm('현재 캔버스의 크레인·양중물·제한구역을 모두 비웁니다. 계속하시겠습니까?'))return; planCranes=[]; planLifts=[]; planRestrictedZones=[]; _refreshPlanUI(); $('planStatus').textContent='현장 배치를 모두 비웠습니다.';}
-function planCanvasXY(ev){const cv=$('planCanvas'),r=cv.getBoundingClientRect(); return {x:clamp((ev.clientX-r.left)/r.width*100), y:clamp((ev.clientY-r.top)/r.height*100)};}
+function planCanvasXY(ev){const cv=$('planCanvas'),r=cv.getBoundingClientRect(); const px=(ev.clientX-r.left)*(cv.width/r.width), py=(ev.clientY-r.top)*(cv.height/r.height); const w=_canvasToWorld(cv,px,py); return {x:clamp(w.x), y:clamp(w.y)};}
 function nearestPlanItem(pt){
   const target=$('planEditTarget')?.value||'all';
   let best=null;
@@ -652,7 +722,7 @@ function drawZoneHandles(ctx,cv,zones){zones.forEach(z=>{const corners=[{x:+z.x1
 function drawPlanEditor(){const cv=$('planCanvas'); if(!cv)return; const ctx=cv.getContext('2d'); ctx.clearRect(0,0,cv.width,cv.height); ctx.fillStyle='#020617';ctx.fillRect(0,0,cv.width,cv.height); ctx.strokeStyle='#1e293b'; for(let g=0;g<=100;g+=20){ctx.beginPath();ctx.moveTo(sx(g,cv),0);ctx.lineTo(sx(g,cv),cv.height);ctx.stroke();ctx.beginPath();ctx.moveTo(0,sy(g,cv));ctx.lineTo(cv.width,sy(g,cv));ctx.stroke();} drawRestrictedZones(ctx,cv,planRestrictedZones); drawZoneHandles(ctx,cv,planRestrictedZones); const cr=+$('planCraneRadius')?.value||18; planLifts.forEach(l=>{ctx.fillStyle='#f59e0b';ctx.beginPath();ctx.arc(sx(l.x,cv),sy(l.y,cv),6,0,Math.PI*2);ctx.fill();ctx.fillStyle='#e5e7eb';ctx.fillText(l.id,sx(l.x,cv)+7,sy(l.y,cv)-7);}); planCranes.forEach((c,i)=>{drawCircle(ctx,cv,c.x,c.y,cr,craneColor(i),true,.6); ctx.fillStyle=craneColor(i);ctx.fillRect(sx(c.x,cv)-8,sy(c.y,cv)-8,16,16);ctx.fillStyle='#e5e7eb';ctx.fillText(c.id,sx(c.x,cv)+10,sy(c.y,cv)+4);});}
 function installPlanCanvasHandlers(){
   const cv=$('planCanvas'); if(!cv||cv._installed)return; cv._installed=true;
-  cv.addEventListener('mousedown',ev=>{const pt=planCanvasXY(ev); planDrag=nearestPlanItem(pt);});
+  cv.addEventListener('mousedown',ev=>{if(ev.button!==0 || ev.shiftKey)return; const pt=planCanvasXY(ev); planDrag=nearestPlanItem(pt);});
   window.addEventListener('mousemove',ev=>{
     if(!planDrag)return;
     const pt=planCanvasXY(ev);
@@ -1276,7 +1346,7 @@ function mean(arr,key){const vals=arr.map(x=>+x[key]).filter(Number.isFinite); r
 function smoothSeries(data,key,window=15){return data.map((d,i)=>{const a=data.slice(Math.max(0,i-window+1),i+1); return {ep:d.ep??i+1, value:mean(a,key), raw:+d[key]};}).filter(d=>Number.isFinite(d.value));}
 function drawLineChart(canvasId,series,opts={}){const cv=$(canvasId),ctx=cv.getContext('2d'),pad=34;ctx.clearRect(0,0,cv.width,cv.height);ctx.fillStyle='#020617';ctx.fillRect(0,0,cv.width,cv.height);ctx.strokeStyle='#1e293b';ctx.lineWidth=1;for(let i=0;i<=4;i++){const y=pad+(cv.height-pad*1.6-pad)*i/4;ctx.beginPath();ctx.moveTo(pad,y);ctx.lineTo(cv.width-pad/2,y);ctx.stroke();} const flat=series.flatMap(s=>s.points.map(p=>p.value)).filter(Number.isFinite); if(!flat.length){ctx.fillStyle='#94a3b8';ctx.fillText('learningCurve 데이터가 없습니다.',pad,cv.height/2);return;} const minY=opts.minY??Math.min(...flat), maxY=opts.maxY??Math.max(...flat), span=Math.max(1e-6,maxY-minY); const maxX=Math.max(1,...series.flatMap(s=>s.points.map(p=>p.ep||1))); const x=v=>pad+(v-1)/Math.max(1,maxX-1)*(cv.width-pad*1.5); const y=v=>cv.height-pad-(v-minY)/span*(cv.height-pad*1.8); ctx.fillStyle='#94a3b8';ctx.fillText(fmt(minY,1),4,cv.height-pad);ctx.fillText(fmt(maxY,1),4,pad);ctx.fillText(`ep 1-${maxX}`,cv.width-92,cv.height-8); series.forEach((s,idx)=>{ctx.strokeStyle=s.color||craneColor(idx);ctx.lineWidth=2;ctx.beginPath();s.points.forEach((p,i)=>{if(i===0)ctx.moveTo(x(p.ep),y(p.value));else ctx.lineTo(x(p.ep),y(p.value));});ctx.stroke();ctx.fillStyle=s.color||craneColor(idx);ctx.fillText(s.label,pad+idx*130,16);});}
 function downloadCurrentEventsCsv(){const ev=currentPolicyResult?.events||[]; if(!ev.length)return; const rows=[['craneId','liftId','start','finish','radiusCenterX','radiusCenterY','liftX','liftY','actualLiftRadius','craneRadius','softInterference','hardMask']]; ev.forEach(e=>rows.push([e.craneId,e.liftId,e.start,e.finish,e.radiusCenterX,e.radiusCenterY,e.liftX,e.liftY,e.actualLiftRadius,e.craneRadius??e.dangerRadius??'',e.softConflict||0,e.hardMask||0])); const csv=rows.map(r=>r.map(v=>`"${String(v??'').replaceAll('"','""')}"`).join(',')).join('\n'); const blob=new Blob([csv],{type:'text/csv'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='pytorch_mappo_events.csv';a.click();URL.revokeObjectURL(url);}
-window.addEventListener('load',()=>{drawReplayFrame({},0); installPlanCanvasHandlers(); initPlanLayout(); syncAutoRewardLayoutInfo(); loadModelList(); updateInitModelUI(); _loadCraneTypes(); renderCraneTypes(); updateSeedRunsUI(); _refreshTrainRestrictedUI(); _renderAutoRewardHead(); ['trEpisodes','trBaseSeed','trValCount'].forEach(id=>{const el=$(id); if(el) el.addEventListener('input',()=>{if($('trEachEpisodeNew')?.checked) updateSeedRunsUI();});});});
+window.addEventListener('load',()=>{['planCanvas','replayCanvas','arLayoutPreview'].forEach(id=>{const cv=$(id); if(cv) installSiteCanvasNav(cv);}); drawReplayFrame({},0); installPlanCanvasHandlers(); initPlanLayout(); syncAutoRewardLayoutInfo(); loadModelList(); updateInitModelUI(); _loadCraneTypes(); renderCraneTypes(); updateSeedRunsUI(); _refreshTrainRestrictedUI(); _renderAutoRewardHead(); ['trEpisodes','trBaseSeed','trValCount'].forEach(id=>{const el=$(id); if(el) el.addEventListener('input',()=>{if($('trEachEpisodeNew')?.checked) updateSeedRunsUI();});});});
 </script>
 </body>
 </html>
