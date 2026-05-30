@@ -643,6 +643,98 @@ class CraneSchedulingEnv:
         self._co_cache[key] = result
         return result
 
+    def outcome_for_setup(self, ci: int, li: int, sx: float, sy: float) -> Dict:
+        """Same shape as candidate_outcome but with a caller-supplied setup
+        point (sx, sy). Used by human-play sessions where the user drags the
+        crane to a specific position before lifting.
+
+        Geometry: straight-line movement from current setup → user (sx, sy).
+        No auto detour around restricted zones — if the chosen setup is in a
+        restricted zone, capacity is exceeded, or actual radius > max_radius,
+        the outcome is marked restricted=True and the caller should reject.
+
+        Not cached (positions vary continuously across user drags).
+        """
+        c, l = self.cranes[ci], self.lifts[li]
+        sx = float(sx)
+        sy = float(sy)
+        # Same-radius means the user kept the crane at its current setup spot.
+        same = (abs(sx - c.setup_x) < 1e-6 and abs(sy - c.setup_y) < 1e-6)
+        direct_move = dist((c.setup_x, c.setup_y), (sx, sy))
+        move_path = [(c.setup_x, c.setup_y), (sx, sy)]
+        move = direct_move
+        travel = move / 10.0
+        setup = 0.0 if (same and c.jobs > 0) else self.setup_time
+        teardown = self.teardown_time if (not same and c.jobs > 0) else 0.0
+        start = c.available
+        teardown_start = start
+        travel_start = teardown_start + teardown
+        setup_start = travel_start + travel
+        lift_start = setup_start + setup
+        finish = lift_start + self.fixed_duration
+        weight_t = max(0.0, min(50.0, float(getattr(l, 'weight_t', self.default_lift_weight_t))))
+        max_radius = self._lift_max_radius(l)
+        actual = dist((sx, sy), (l.x, l.y))
+        capacity_at_actual = self._capacity_at_radius(actual)
+        capacity_margin = None if capacity_at_actual is None else capacity_at_actual - weight_t
+        restricted = self._point_in_restricted(sx, sy)
+        if (not restricted) and max_radius < -1e-9:
+            restricted = True
+        if (not restricted) and actual > max_radius + 1e-6:
+            restricted = True
+        if (not restricted) and capacity_margin is not None and capacity_margin < -1e-6:
+            restricted = True
+        return dict(
+            ci=ci, li=li, sx=sx, sy=sy, same=same,
+            move=move, directMove=direct_move, detour=0.0, movePath=move_path,
+            travel=travel, setup=setup, teardown=teardown,
+            start=start, finish=finish, actual=actual, maxRadius=max_radius,
+            weightT=weight_t, capacityAtActual=capacity_at_actual, capacityMargin=capacity_margin,
+            restricted=restricted,
+            teardownStart=teardown_start, teardownFinish=travel_start,
+            travelStart=travel_start, travelFinish=setup_start,
+            setupStart=setup_start, setupFinish=lift_start,
+            liftStart=lift_start, liftFinish=finish,
+        )
+
+    def apply_planned_event(self, ci: int, li: int, out: Dict, soft: int = 0,
+                             hard: int = 0, restricted_here: int = 0) -> Dict:
+        """Append an already-computed outcome to env state as one execution
+        event. Mirrors the event-building tail of step() so human_play.py
+        doesn't need to duplicate the wide event-dict construction. Returns
+        the appended event dict (mutates env state).
+        """
+        c, l = self.cranes[ci], self.lifts[li]
+        event = {
+            'craneId': c.id, 'craneIndex': ci, 'liftId': l.id, 'liftIndex': li,
+            'start': out['start'], 'finish': out['finish'],
+            'teardown': out['teardown'], 'travel': out['travel'], 'setup': out['setup'], 'duration': self.fixed_duration,
+            'teardownStart': out['teardownStart'], 'teardownFinish': out['teardownFinish'],
+            'travelStart': out['travelStart'], 'travelFinish': out['travelFinish'],
+            'setupStart': out['setupStart'], 'setupFinish': out['setupFinish'],
+            'liftStart': out['liftStart'], 'liftFinish': out['liftFinish'],
+            'fromX': c.setup_x, 'fromY': c.setup_y, 'toX': out['sx'], 'toY': out['sy'],
+            'radiusCenterX': out['sx'], 'radiusCenterY': out['sy'], 'liftX': l.x, 'liftY': l.y,
+            'actualLiftRadius': out['actual'],
+            'ratedMaxRadius': out.get('maxRadius', self.crane_radius),
+            'loadWeightT': out.get('weightT', self.default_lift_weight_t),
+            'capacityAtActualT': out.get('capacityAtActual'),
+            'capacityMarginT': out.get('capacityMargin'),
+            'craneRadius': self.crane_radius, 'dangerRadius': self.crane_radius,
+            'sameRadius': out['same'], 'softConflict': int(soft), 'hardMask': int(hard),
+            'restrictedMask': int(restricted_here),
+            'restrictedViolation': bool(out.get('restricted')), 'move': out['move'],
+            'directMove': out.get('directMove', out['move']),
+            'restrictedDetourDistance': out.get('detour', 0.0),
+            'movePath': [{'x': float(px), 'y': float(py)} for px, py in out.get('movePath', [])],
+        }
+        self.events.append(event)
+        if out.get('restricted'):
+            self.restricted_executed_total += 1
+        c.setup_x, c.setup_y, c.available, c.jobs = out['sx'], out['sy'], out['finish'], c.jobs + 1
+        l.done, l.assigned = True, c.id
+        return event
+
     def _overlaps(self, a_start, a_finish, b_start, b_finish):
         return a_start < b_finish and b_start < a_finish
 

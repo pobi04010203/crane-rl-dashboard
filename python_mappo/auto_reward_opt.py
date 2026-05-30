@@ -307,11 +307,16 @@ def main():
     ap.add_argument('--anchor-jitter', type=float, default=5.0)
     ap.add_argument('--score-weights', default=None, help='Optional JSON file with scorer weight overrides')
     ap.add_argument('--irl-prior', default=None,
-                    help='IRL prior JSON (from python_mappo.irl_from_plays). The inner '
-                         '`weights` field is used as scorer overrides for trial scoring, '
-                         'so the search optimizes for the human-preferred objective. '
-                         'Mutually exclusive with --score-weights — if both are given, '
-                         '--irl-prior wins.')
+                    help='[ADVANCED — tight integration mode] IRL prior JSON (from '
+                         'python_mappo.irl_from_plays). The inner `weights` field is '
+                         'used as scorer overrides for trial scoring, so the search '
+                         'optimizes for the human-preferred objective. Mutually '
+                         'exclusive with --score-weights — if both are given, '
+                         '--irl-prior wins. Default workflow is mutual-validation '
+                         'mode (run auto_reward without prior, then '
+                         'python -m python_mappo.cross_validate_irl to check '
+                         'agreement); use this flag only if you intend to bake the '
+                         'IRL signal into the search itself.')
     ap.add_argument('--search-space', default=None, help='Optional JSON file with search-space overrides')
     ap.add_argument('--device', default='cpu')
     args = ap.parse_args()

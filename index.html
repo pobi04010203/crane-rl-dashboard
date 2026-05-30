@@ -578,6 +578,25 @@
     </details>
 
     <details class="section">
+      <summary>상호 검증 <span class="hint">게임 IRL 가중치 vs auto_reward 결과 — 동의/불일치 분석</span></summary>
+      <p class="note" style="margin:6px 0">게임 IRL은 <b>5차원 평가 가중치</b>를, auto_reward는 <b>7차원 학습 보상 계수</b>를 만들어 서로 다른 공간에 있습니다. 통합 없이, 게임 IRL 가중치로 auto_reward 결과를 다시 채점해 두 트랙이 같은 trial을 "최선"이라 보는지 확인합니다.</p>
+      <div class="grid" style="margin-top:8px">
+        <label>IRL prior 파일
+          <select id="cvPrior"><option value="">(목록 로딩 중...)</option></select>
+        </label>
+        <label>auto_reward 실행 디렉터리
+          <select id="cvRun"><option value="">(목록 로딩 중...)</option></select>
+        </label>
+      </div>
+      <div class="game-actions">
+        <button class="secondary" onclick="loadCvOptions()">목록 새로고침</button>
+        <button class="good" onclick="runCrossValidate()">상호 검증 실행</button>
+        <span id="cvStatus" class="note" style="align-self:center">대기 중.</span>
+      </div>
+      <div id="cvResult" style="margin-top:12px"></div>
+    </details>
+
+    <details class="section">
       <summary>리더보드 <span class="hint">tier·시나리오별 점수 분포 (제출된 plays 집계)</span></summary>
       <div class="row" style="margin-top:8px;flex-wrap:wrap;gap:10px">
         <button class="secondary" style="flex:0 0 auto;width:auto;padding:7px 14px" onclick="loadGameLeaderboard()">리더보드 새로고침</button>
@@ -1127,7 +1146,7 @@ function drawGanttChart(r){
   ctx.fillStyle='#ef4444';ctx.beginPath();ctx.arc(lx+209,ly+5,4,0,Math.PI*2);ctx.fill();ctx.fillStyle='#cbd5e1';ctx.fillText('soft 간섭',lx+220,ly+9);
 }
 
-function showTab(name){document.querySelectorAll('[data-tab]').forEach(el=>el.classList.toggle('active',el.dataset.tab===name)); document.querySelectorAll('.tab-btn').forEach(b=>b.classList.remove('active')); const btn=$('tabBtn-'+name); if(btn)btn.classList.add('active'); if(name==='plan'){refreshPlanLiftWeightTable(); drawPlanEditor(); refreshPlanCapacityCurvePreview();} if(name==='autoReward')syncAutoRewardLayoutInfo(); if(name==='game'){loadGameScenarios(); if(gameState) renderGame();}}
+function showTab(name){document.querySelectorAll('[data-tab]').forEach(el=>el.classList.toggle('active',el.dataset.tab===name)); document.querySelectorAll('.tab-btn').forEach(b=>b.classList.remove('active')); const btn=$('tabBtn-'+name); if(btn)btn.classList.add('active'); if(name==='plan'){refreshPlanLiftWeightTable(); drawPlanEditor(); refreshPlanCapacityCurvePreview();} if(name==='autoReward')syncAutoRewardLayoutInfo(); if(name==='game'){loadGameScenarios(); loadCvOptions(); if(gameState) renderGame();}}
 let planCranes=[], planLifts=[], planRestrictedZones=[], planDrag=null;
 function clamp(v){return Math.max(0,Math.min(W,v));}
 function _nextPlanId(list, prefix){let max=0; const re=new RegExp(`^${prefix}(\\d+)$`); list.forEach(o=>{const m=re.exec(o.id||''); if(m) max=Math.max(max, +m[1]);}); return `${prefix}${max+1}`;}
@@ -1985,8 +2004,12 @@ window.addEventListener('load',()=>{['planCanvas','replayCanvas','arLayoutPrevie
 // ============================================================================
 let gameScenarios = [];          // [{id,tier,name,description,...}]
 let gameState = null;            // server state snapshot
-let gameSelections = {};         // {crane_id: lift_id | '__idle__'}
+// gameSelections[crane_id]:
+//   - '__idle__'  → idle this step
+//   - {lift_id, setup_x, setup_y, _max_radius, _lift_x, _lift_y, _auto_x, _auto_y}
+let gameSelections = {};
 let gameSiteW = 100, gameSiteH = 100;
+let gameDraggingCrane = null;     // crane_id while dragging the setup handle
 
 async function loadGameScenarios(){
   try{
@@ -2044,7 +2067,8 @@ async function gameStart(scenarioId){
     $('gameScenarioHint').textContent = `${scenarioId} · tier=${tier} · 닉=${nickname}`;
     $('gameSessionRoot').style.display = '';
     $('gameResultRoot').style.display = 'none';
-    $('gameStatus').textContent = '세션 시작. 각 크레인에 양중을 할당하고 "다음 step 진행"을 누르세요.';
+    $('gameStatus').textContent = '세션 시작. 각 크레인에 양중을 할당하고 "다음 step 진행"을 누르세요. 캔버스의 ◆ 핸들을 드래그해 크레인 setup 위치를 직접 정할 수 있습니다 (보라색 점선 = 정격 허용반경).';
+    _installGameDragHandlers();
     renderGame();
     $('gameSessionRoot').scrollIntoView({behavior:'smooth'});
   }catch(e){
@@ -2054,14 +2078,24 @@ async function gameStart(scenarioId){
 
 async function gameStep(){
   if(!gameState) return;
-  // require at least one non-idle selection
-  const anyAssigned = (gameState.cranes||[]).some(c => gameSelections[c.id] && gameSelections[c.id] !== '__idle__');
+  const anyAssigned = (gameState.cranes||[]).some(c => {
+    const s = gameSelections[c.id];
+    return s && s !== '__idle__' && s.lift_id;
+  });
   if(!anyAssigned){
     $('gameStatus').textContent = '적어도 한 크레인에는 양중을 배정해야 합니다.';
     return;
   }
   const decisions = {};
-  (gameState.cranes||[]).forEach(c => { decisions[c.id] = gameSelections[c.id] || null; });
+  (gameState.cranes||[]).forEach(c => {
+    const s = gameSelections[c.id];
+    if(!s || s === '__idle__'){ decisions[c.id] = null; return; }
+    // Send rich payload only when user has dragged off the auto setup.
+    const moved = (Math.abs(s.setup_x - s._auto_x) > 1e-6 || Math.abs(s.setup_y - s._auto_y) > 1e-6);
+    decisions[c.id] = moved
+      ? {lift_id: s.lift_id, setup_x: +s.setup_x.toFixed(2), setup_y: +s.setup_y.toFixed(2)}
+      : s.lift_id;
+  });
   try{
     const r = await fetch('/api/game/session/step',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({session_id:gameState.session_id, decisions})});
     const data = await r.json();
@@ -2331,6 +2365,113 @@ function renderIrl(prior, path){
   `;
 }
 
+async function loadCvOptions(){
+  const priorSel = $('cvPrior'), runSel = $('cvRun');
+  if(priorSel){
+    try{
+      const r = await fetch('/api/game/irl/list');
+      const d = await r.json();
+      const priors = d.priors || [];
+      priorSel.innerHTML = priors.length
+        ? priors.map(p => `<option value="${_escHtml(p.path)}">${_escHtml(p.name)}</option>`).join('')
+        : '<option value="">(IRL prior 없음 — 먼저 [IRL 추정 실행])</option>';
+    }catch(e){
+      priorSel.innerHTML = `<option value="">${_escHtml(e.message)}</option>`;
+    }
+  }
+  if(runSel){
+    try{
+      const r = await fetch('/api/game/auto-reward/runs');
+      const d = await r.json();
+      const runs = d.runs || [];
+      runSel.innerHTML = runs.length
+        ? runs.map(rn => `<option value="${_escHtml(rn.path)}">${_escHtml(rn.name)} (${rn.n_trials} trials)</option>`).join('')
+        : '<option value="">(auto_reward 실행 없음 — auto_reward_opt 먼저 실행 필요)</option>';
+    }catch(e){
+      runSel.innerHTML = `<option value="">${_escHtml(e.message)}</option>`;
+    }
+  }
+}
+
+async function runCrossValidate(){
+  const prior = $('cvPrior')?.value;
+  const run = $('cvRun')?.value;
+  if(!prior || !run){
+    $('cvStatus').textContent = 'IRL prior와 auto_reward 실행을 모두 선택하세요.';
+    return;
+  }
+  $('cvStatus').textContent = '실행 중 (트라이얼 수가 많으면 수 초 걸림)...';
+  $('cvResult').innerHTML = '';
+  try{
+    const r = await fetch(`/api/game/irl/cross-validate?prior=${encodeURIComponent(prior)}&run=${encodeURIComponent(run)}`);
+    const data = await r.json();
+    if(!data.ok) throw new Error(data.message||'failed');
+    renderCvReport(data.report, data.path);
+    $('cvStatus').textContent = `완료. 저장: ${data.path}`;
+  }catch(e){
+    $('cvStatus').textContent = '실패: ' + e.message;
+  }
+}
+
+function renderCvReport(report, path){
+  const host = $('cvResult'); if(!host) return;
+  const fmt = v => v==null ? '-' : (typeof v === 'number' ? (Math.round(v*1000)/1000) : v);
+  const tau = report.kendall_tau;
+  const tauColor = (tau==null) ? '#94a3b8' : (tau > 0.7 ? '#22c55e' : (tau > 0.2 ? '#fbbf24' : '#ef4444'));
+  const tauVerdict = (tau==null) ? '데이터 부족'
+                    : (tau > 0.7 ? '두 기준이 거의 같은 순위 — IRL prior 효과 미미'
+                    : (tau > 0.2 ? '부분적 일치 — 트레이드오프 존재'
+                    : (tau > -0.2 ? '독립적 — 명시적 선택 필요'
+                                  : '반대 방향 — 인간 선호와 시스템 기본이 충돌')));
+  const trialRows = (report.trial_rescores || []).slice(0, 15).map(t => `
+    <tr>
+      <td>#${t.trial}</td>
+      <td>${fmt(t.default_score)} (${t.default_grade})</td>
+      <td>${fmt(t.irl_score)} (${t.irl_grade})</td>
+      <td style="color:${t.delta>0?'#22c55e':(t.delta<0?'#fbbf24':'#94a3b8')}">${t.delta>0?'+':''}${fmt(t.delta)}</td>
+    </tr>
+  `).join('');
+  const humanRows = Object.entries(report.human_scores_per_scenario || {}).map(([sid, b]) => `
+    <tr>
+      <td><code>${_escHtml(sid)}</code></td>
+      <td>${b.n}</td>
+      <td>${fmt(b.default_avg)} (max ${fmt(b.default_max)})</td>
+      <td>${fmt(b.irl_avg)} (max ${fmt(b.irl_max)})</td>
+    </tr>
+  `).join('') || '<tr><td colspan="4" class="note">시나리오 plays 없음</td></tr>';
+  host.innerHTML = `
+    <div class="cards" style="margin-bottom:12px">
+      <div class="metric"><span>채점된 trial</span><b>${report.n_trials}</b></div>
+      <div class="metric"><span>DEFAULT 최선</span><b>#${report.best_default ?? '-'}</b></div>
+      <div class="metric"><span>IRL 최선</span><b>#${report.best_irl ?? '-'}</b></div>
+      <div class="metric"><span>최선 일치?</span><b style="color:${report.best_agreement?'#22c55e':'#fbbf24'}">${report.best_agreement===null?'-':(report.best_agreement?'예':'아니오')}</b></div>
+      <div class="metric"><span>Top-5 overlap</span><b>${fmt(report.top5_overlap)}</b></div>
+      <div class="metric"><span>Kendall τ</span><b style="color:${tauColor}">${fmt(tau)}</b></div>
+    </div>
+    <div class="game-section">
+      <h3 style="margin:0 0 6px">해석</h3>
+      <p class="note" style="margin:0;font-size:13px;color:${tauColor}">${_escHtml(tauVerdict)}</p>
+      <p class="note" style="margin:6px 0 0;font-size:12px">${_escHtml(report.interpretation||'')}</p>
+    </div>
+    <div class="game-section">
+      <h3 style="margin:0 0 6px">Trial 재채점 (IRL 점수 내림차순 top 15)</h3>
+      <div style="overflow-x:auto"><table style="min-width:520px">
+        <thead><tr><th>Trial</th><th>DEFAULT 점수</th><th>IRL 점수</th><th>Δ (IRL − DEFAULT)</th></tr></thead>
+        <tbody>${trialRows || '<tr><td colspan="4" class="note">site_eval.json이 있는 trial이 없음</td></tr>'}</tbody>
+      </table></div>
+      <p class="note" style="font-size:11px;margin-top:6px">DEFAULT 순위 top5: ${(report.ranking_default_top5||[]).map(n=>'#'+n).join(', ') || '-'} <br>IRL 순위 top5: ${(report.ranking_irl_top5||[]).map(n=>'#'+n).join(', ') || '-'}</p>
+    </div>
+    <div class="game-section">
+      <h3 style="margin:0 0 6px">시나리오별 인간 plays 점수 (IRL 가중치로 재채점)</h3>
+      <div style="overflow-x:auto"><table style="min-width:480px">
+        <thead><tr><th>시나리오</th><th>n plays</th><th>DEFAULT 평균 (최고)</th><th>IRL 평균 (최고)</th></tr></thead>
+        <tbody>${humanRows}</tbody>
+      </table></div>
+    </div>
+    <p class="note" style="font-size:11px;margin-top:6px">저장: <code>${_escHtml(path||'-')}</code></p>
+  `;
+}
+
 async function loadGameLeaderboard(){
   const st = $('gameLeaderStatus'); const host = $('gameLeaderHost');
   if(st) st.textContent = '로딩 중...';
@@ -2406,6 +2547,14 @@ function renderGame(){
   $('gameMStep').textContent = `${gameState.step ?? 0} / undo ${gameState.undo_count ?? 0}`;
   const submitBtn = $('gameSubmitBtn');
   if(submitBtn) submitBtn.textContent = gameState.is_done ? '제출 (완료)' : `제출 (남은 양중 ${(gameState.raw_counters.total||0) - (gameState.raw_counters.done||0)}건 — 확인 필요)`;
+  // Prune stale selections: lifts that became done or got assigned to a now-
+  // missing crane reference. Without this, gameSelections keeps a dead
+  // {lift_id, setup_x, setup_y} that prevents a fresh pick on the next step.
+  const validLifts = new Set((gameState.lifts||[]).filter(l => !l.done).map(l => l.id));
+  Object.keys(gameSelections).forEach(cid => {
+    const s = gameSelections[cid];
+    if(s && s !== '__idle__' && !validLifts.has(s.lift_id)) delete gameSelections[cid];
+  });
   // crane decision cards
   const cands = gameState.candidates_by_crane || {};
   const cardsHost = $('gameCraneCards');
@@ -2413,16 +2562,18 @@ function renderGame(){
     const list = cands[c.id] || [];
     const selected = gameSelections[c.id];
     const cardHtml = list.map(o => {
-      const isSel = selected === o.lift_id;
+      const selLift = (selected && selected !== '__idle__') ? selected.lift_id : null;
+      const isSel = selLift === o.lift_id;
       const cls = 'game-cand-btn' + (o.soft_conflict>0?' soft':'') + (isSel?' selected':'');
       const ratedStr = (o.rated_capacity_t != null)
         ? ` · 정격 ${(+o.rated_capacity_t).toFixed(1)}t (여유 ${(+o.rated_margin_t).toFixed(1)}t)`
         : '';
       const softTag = o.soft_conflict>0 ? `<span class="game-cand-meta warn">soft ${o.soft_conflict}</span>` : '';
+      const dragTag = isSel ? `<span class="game-cand-meta">setup 드래그 가능 (캔버스의 ◆ 핸들)</span>` : '';
       return `<button class="${cls}" onclick="gamePick('${_escHtml(c.id)}','${_escHtml(o.lift_id)}')">
         <b>${_escHtml(o.lift_id)}</b> ${o.weight_t}t
         <span class="game-cand-meta">완료시각 ${(+o.finish).toFixed(1)} · 이동 ${(+o.move).toFixed(1)}${ratedStr}</span>
-        ${softTag}
+        ${softTag}${dragTag}
       </button>`;
     }).join('');
     const idleSel = selected === '__idle__';
@@ -2442,17 +2593,133 @@ function renderGame(){
 
 function gamePick(craneId, liftId){
   if(!gameState) return;
+  const cur = gameSelections[craneId];
+  const curLift = (cur && cur !== '__idle__') ? cur.lift_id : (cur === '__idle__' ? '__idle__' : null);
   // toggle: clicking same selection clears it
-  if(gameSelections[craneId] === liftId){
+  if(curLift === liftId){
     delete gameSelections[craneId];
-  }else{
-    // remove this lift from any other crane's selection (uniqueness)
-    if(liftId !== '__idle__'){
-      Object.keys(gameSelections).forEach(k => { if(gameSelections[k] === liftId) delete gameSelections[k]; });
-    }
-    gameSelections[craneId] = liftId;
+    renderGame();
+    return;
   }
+  if(liftId === '__idle__'){
+    gameSelections[craneId] = '__idle__';
+    renderGame();
+    return;
+  }
+  // remove this lift from other cranes (uniqueness)
+  Object.keys(gameSelections).forEach(k => {
+    const s = gameSelections[k];
+    if(s && s !== '__idle__' && s.lift_id === liftId) delete gameSelections[k];
+  });
+  // Look up candidate metadata to initialize the draggable setup handle.
+  const cands = (gameState.candidates_by_crane || {})[craneId] || [];
+  const cand = cands.find(o => o.lift_id === liftId);
+  if(!cand){
+    gameSelections[craneId] = '__idle__';
+    renderGame();
+    return;
+  }
+  gameSelections[craneId] = {
+    lift_id: liftId,
+    setup_x: cand.auto_setup_x,
+    setup_y: cand.auto_setup_y,
+    _auto_x: cand.auto_setup_x,
+    _auto_y: cand.auto_setup_y,
+    _lift_x: cand.lift_x,
+    _lift_y: cand.lift_y,
+    _max_radius: cand.max_radius,
+  };
   renderGame();
+}
+
+// World-to-canvas helpers identical to drawGameCanvas's transform — so the
+// drag math agrees with what's rendered.
+function _gameCanvasTransform(){
+  const cv = $('gameCanvas'); if(!cv) return null;
+  const W = gameSiteW, H = gameSiteH;
+  const v = (cv._view = cv._view || {scale:1, panX:0, panY:0});
+  const s = Math.min(cv.width, cv.height) / W * v.scale;
+  return {
+    cv, W, H, v, s,
+    sxw: x => cv.width/2 + (x - W/2 - v.panX) * s,
+    syw: y => cv.height/2 + (y - H/2 - v.panY) * s,
+    pxToWorld: (px, py) => ({
+      x: (px - cv.width/2) / s + W/2 + v.panX,
+      y: (py - cv.height/2) / s + H/2 + v.panY,
+    }),
+  };
+}
+
+function _gameCanvasEventXY(ev){
+  const cv = $('gameCanvas'); if(!cv) return null;
+  const r = cv.getBoundingClientRect();
+  const px = (ev.clientX - r.left) * (cv.width / r.width);
+  const py = (ev.clientY - r.top) * (cv.height / r.height);
+  return {px, py};
+}
+
+function _findCraneAtPoint(worldX, worldY){
+  if(!gameState) return null;
+  // Hit test against currently-selected setup handles (with extended radius).
+  let best = null;
+  let bestDist = 4.0; // world units — must be near the handle to grab
+  (gameState.cranes||[]).forEach(c => {
+    const s = gameSelections[c.id];
+    if(!s || s === '__idle__') return;
+    const dx = worldX - s.setup_x, dy = worldY - s.setup_y;
+    const d = Math.hypot(dx, dy);
+    if(d < bestDist){ bestDist = d; best = c.id; }
+  });
+  return best;
+}
+
+function _installGameDragHandlers(){
+  const cv = $('gameCanvas'); if(!cv || cv._gameHandlersInstalled) return;
+  cv._gameHandlersInstalled = true;
+  cv.addEventListener('mousedown', ev => {
+    // Pan-modifiers (middle button / Shift) are handled by installSiteCanvasNav.
+    if(ev.button !== 0 || ev.shiftKey) return;
+    if(!gameState) return;
+    const t = _gameCanvasTransform(); if(!t) return;
+    const pxpy = _gameCanvasEventXY(ev); if(!pxpy) return;
+    const world = t.pxToWorld(pxpy.px, pxpy.py);
+    const hitCrane = _findCraneAtPoint(world.x, world.y);
+    if(!hitCrane) return;
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+    gameDraggingCrane = hitCrane;
+    cv.style.cursor = 'grabbing';
+  }, true);
+  window.addEventListener('mousemove', ev => {
+    if(!gameDraggingCrane) return;
+    const t = _gameCanvasTransform(); if(!t) return;
+    const pxpy = _gameCanvasEventXY(ev); if(!pxpy) return;
+    const world = t.pxToWorld(pxpy.px, pxpy.py);
+    const s = gameSelections[gameDraggingCrane];
+    if(!s || s === '__idle__') return;
+    // Clamp to within max_radius around the lift.
+    const dx = world.x - s._lift_x, dy = world.y - s._lift_y;
+    const d = Math.hypot(dx, dy);
+    const r = Math.max(0.1, +s._max_radius || 0);
+    let nx = world.x, ny = world.y;
+    if(d > r){
+      nx = s._lift_x + dx / d * r;
+      ny = s._lift_y + dy / d * r;
+    }
+    // Clamp to site bounds.
+    nx = Math.max(0, Math.min(gameSiteW, nx));
+    ny = Math.max(0, Math.min(gameSiteH, ny));
+    s.setup_x = nx;
+    s.setup_y = ny;
+    drawGameCanvas();
+  });
+  window.addEventListener('mouseup', () => {
+    if(gameDraggingCrane){
+      gameDraggingCrane = null;
+      const cv = $('gameCanvas');
+      if(cv) cv.style.cursor = '';
+    }
+  });
 }
 
 function drawGameCanvas(){
@@ -2482,9 +2749,12 @@ function drawGameCanvas(){
     ctx.strokeRect(x1,y1,x2-x1,y2-y1);
     ctx.fillStyle = '#fca5a5'; ctx.fillText(z.id||'RZ', x1+4, y1+12);
   });
+  // selected-lift annotations (drawn UNDER cranes so handles sit on top)
+  const selectedLiftIds = new Set();
+  Object.values(gameSelections).forEach(s => { if(s && s !== '__idle__') selectedLiftIds.add(s.lift_id); });
   // lifts
   (gameState.lifts||[]).forEach(l => {
-    const isSel = Object.values(gameSelections).includes(l.id);
+    const isSel = selectedLiftIds.has(l.id);
     ctx.beginPath();
     ctx.arc(sxw(l.x), syw(l.y), isSel?9:6, 0, Math.PI*2);
     ctx.fillStyle = l.done ? '#475569' : (isSel ? '#22c55e' : '#f59e0b');
@@ -2493,22 +2763,61 @@ function drawGameCanvas(){
     ctx.fillStyle = l.done ? '#94a3b8' : '#e5e7eb';
     ctx.fillText(`${l.id} ${(+l.weight_t).toFixed(0)}t`, sxw(l.x)+8, syw(l.y)-6);
   });
-  // cranes (use current setup_x/setup_y so movement is visible across steps)
+  // For each selected (crane, lift) pair, draw:
+  //   1. dashed circle showing the lift's max_radius (drag allowed zone)
+  //   2. dashed line from crane current setup → chosen setup
+  //   3. solid line from chosen setup → lift (the lift radius)
+  //   4. diamond handle at chosen setup (draggable)
+  (gameState.cranes||[]).forEach((c, idx) => {
+    const sel = gameSelections[c.id];
+    if(!sel || sel === '__idle__') return;
+    const lift = (gameState.lifts||[]).find(l => l.id === sel.lift_id);
+    if(!lift) return;
+    const color = craneColor(idx);
+    // (1) max_radius disk
+    ctx.strokeStyle = '#a78bfa'; ctx.setLineDash([3,4]); ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(sxw(lift.x), syw(lift.y), s * (+sel._max_radius || 0), 0, Math.PI*2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    // (2) crane → chosen setup (movement preview)
+    ctx.strokeStyle = color; ctx.setLineDash([5,4]); ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(sxw(c.setup_x), syw(c.setup_y));
+    ctx.lineTo(sxw(sel.setup_x), syw(sel.setup_y));
+    ctx.stroke();
+    ctx.setLineDash([]);
+    // (3) chosen setup → lift (lift radius)
+    const dx = sel.setup_x - lift.x, dy = sel.setup_y - lift.y;
+    const actual = Math.hypot(dx, dy);
+    const exceeds = actual > (+sel._max_radius || 0) + 1e-6;
+    ctx.strokeStyle = exceeds ? '#ef4444' : '#22c55e';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(sxw(sel.setup_x), syw(sel.setup_y));
+    ctx.lineTo(sxw(lift.x), syw(lift.y));
+    ctx.stroke();
+    ctx.lineWidth = 1;
+    // (4) diamond handle
+    const hx = sxw(sel.setup_x), hy = syw(sel.setup_y);
+    ctx.save();
+    ctx.translate(hx, hy);
+    ctx.rotate(Math.PI/4);
+    ctx.fillStyle = color;
+    ctx.fillRect(-7, -7, 14, 14);
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(-7, -7, 14, 14);
+    ctx.restore();
+    ctx.fillStyle = '#e5e7eb';
+    ctx.fillText(`${c.id}→${lift.id} (R ${actual.toFixed(1)}/${(+sel._max_radius).toFixed(1)})`, hx+11, hy-9);
+  });
+  // cranes (current setup_x/setup_y so movement across steps is visible)
   (gameState.cranes||[]).forEach((c, idx) => {
     ctx.fillStyle = craneColor(idx);
     ctx.fillRect(sxw(c.setup_x)-8, syw(c.setup_y)-8, 16, 16);
     ctx.fillStyle = '#e5e7eb';
     ctx.fillText(c.id, sxw(c.setup_x)+10, syw(c.setup_y)+4);
-    // assigned lift line preview
-    const liftId = gameSelections[c.id];
-    if(liftId && liftId !== '__idle__'){
-      const lift = (gameState.lifts||[]).find(l => l.id === liftId);
-      if(lift){
-        ctx.strokeStyle = '#22c55e'; ctx.setLineDash([4,3]);
-        ctx.beginPath(); ctx.moveTo(sxw(c.setup_x), syw(c.setup_y)); ctx.lineTo(sxw(lift.x), syw(lift.y)); ctx.stroke();
-        ctx.setLineDash([]);
-      }
-    }
   });
 }
 

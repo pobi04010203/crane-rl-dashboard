@@ -11,8 +11,9 @@
 | 시나리오 풀 (8개: tutorial 3 / standard 3 / expert 2) | `python_mappo/scenarios.py` |
 | 세션 매니저 + 디스크 저장 + preference 저장 | `python_mappo/human_play.py` |
 | Bradley-Terry IRL (4 라벨러: human_wins / scorer_label / mixed / explicit) | `python_mappo/irl_from_plays.py` |
-| auto_reward A/B 비교 분석 (RL 실행 X, 분석만) | `python_mappo/compare_irl_runs.py` |
-| `--irl-prior` 플래그 (5-dim 가중치를 trial 채점에 주입) | `python_mappo/auto_reward_opt.py` |
+| auto_reward A/B 비교 분석 (옵션 1 통합 모드 — RL 실행 X, 분석만) | `python_mappo/compare_irl_runs.py` |
+| 게임 IRL × auto_reward **상호 검증** (옵션 2 — 권장 워크플로) | `python_mappo/cross_validate_irl.py` |
+| `--irl-prior` 플래그 (5-dim 가중치를 trial 채점에 주입, 옵션 1) | `python_mappo/auto_reward_opt.py` |
 | 신규 백엔드 엔드포인트 (`/api/game/*`) | `app.py` (대시보드 핸들러) |
 | 프론트엔드 탭 "사람 풀이 (게임)" | `index.html` |
 | 누적 plays | `human_plays/<scenario>/<tier>/*.json` |
@@ -351,18 +352,44 @@ CLI도 동일:
 python -m python_mappo.irl_from_plays --tier expert --bootstrap 200 --labeler mixed
 ```
 
-### auto_reward에 prior 주입
+### 두 트랙 상호 검증 (권장 워크플로 — 옵션 2)
+두 출력은 다른 공간에 존재:
+- 게임 IRL → 5차원 **평가** 카테고리 가중치 (what humans value in a schedule)
+- auto_reward → 7차원 **학습 보상** shaping 계수 (how to train an RL agent)
+
+직접 비교 불가. 통합 없이 일치성만 확인:
+```
+# 1. auto_reward 독립 실행
+python -m python_mappo.auto_reward_opt --layout site.json --n-trials 30 \
+    --outroot python_mappo/auto_reward_runs/main
+
+# 2. 게임 IRL 독립 산출
+python -m python_mappo.irl_from_plays --tier expert --bootstrap 200
+    # → irl_priors/irl_prior_<DATE>.json
+
+# 3. 상호 검증: 게임 가중치로 auto_reward trial 재채점
+python -m python_mappo.cross_validate_irl \
+    --irl-prior irl_priors/irl_prior_<DATE>.json \
+    --auto-reward-run python_mappo/auto_reward_runs/main
+    # → irl_priors/cross_validate_<DATE>.json
+    # → Kendall τ, best-trial agreement, ranking shift
+```
+
+대시보드 게임 탭의 **상호 검증** 패널에서도 동일 분석 가능 (IRL prior + auto_reward run 선택 → 실행).
+
+### (옵션 1 — 통합 모드, 권장 X)
+하나의 추천 결과만 원하면 `--irl-prior`로 IRL 가중치를 auto_reward의 채점 기준에 주입 + 대비 비교:
 ```
 python -m python_mappo.auto_reward_opt --layout site.json --n-trials 30 \
     --outroot python_mappo/auto_reward_runs/baseline
 python -m python_mappo.auto_reward_opt --layout site.json --n-trials 30 \
     --irl-prior irl_priors/irl_prior_<DATE>.json \
     --outroot python_mappo/auto_reward_runs/with_prior
-
 python -m python_mappo.compare_irl_runs \
     --baseline python_mappo/auto_reward_runs/baseline \
     --with-prior python_mappo/auto_reward_runs/with_prior
 ```
+이 모드는 인간 선호를 채점에 강제 주입하므로 자동 탐색의 자유도가 줄어듦. 상호 검증으로 결과 일치성을 확인한 *다음* 이 모드로 강하게 가는 게 안전.
 
 ### explicit preference 라벨링
 제출 후 결과 화면의 "AI와 비교" 섹션 → "AI 결과 생성" → 나란히 비교 표를 보고 "내 결과가 더 낫다" / "AI가 더 낫다" / "비슷함" 중 선택 → `human_preferences/...json` 저장.

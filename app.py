@@ -562,6 +562,12 @@ class Handler(SimpleHTTPRequestHandler):
             return self._handle_game_irl_latest(parsed)
         if parsed.path == '/api/game/irl/ab-report':
             return self._handle_game_irl_ab_report(parsed)
+        if parsed.path == '/api/game/irl/cross-validate':
+            return self._handle_game_irl_cross_validate(parsed)
+        if parsed.path == '/api/game/auto-reward/runs':
+            return self._handle_game_auto_reward_runs(parsed)
+        if parsed.path == '/api/game/irl/list':
+            return self._handle_game_irl_list(parsed)
         if parsed.path in ALLOWED_STATIC_PATHS:
             return super().do_GET()
         if parsed.path.startswith('/api/'):
@@ -1109,6 +1115,82 @@ class Handler(SimpleHTTPRequestHandler):
                 'prior': doc,
                 'path': str(latest.relative_to(ROOT)),
             })
+        except Exception as e:
+            return _send_json(self, {'ok': False, 'message': str(e)}, 500)
+
+    def _handle_game_irl_cross_validate(self, parsed):
+        """Cross-validation report: rescore an auto_reward run under IRL
+        weights and compare against DEFAULT_WEIGHTS. Read-only — no training,
+        no auto_reward_opt invocation."""
+        try:
+            from python_mappo.cross_validate_irl import cross_validate
+            qs = urllib.parse.parse_qs(parsed.query)
+            prior_rel = qs.get('prior', [None])[0]
+            run_rel = qs.get('run', [None])[0]
+            if not prior_rel or not run_rel:
+                return _send_json(self, {'ok': False, 'message': 'prior= and run= query params required'}, 400)
+            prior_path = (ROOT / prior_rel).resolve()
+            run_path = (ROOT / run_rel).resolve()
+            # Confine paths to expected subtrees to prevent traversal attacks.
+            allowed_prior_root = (ROOT / 'irl_priors').resolve()
+            allowed_run_root = (ROOT / 'python_mappo' / 'auto_reward_runs').resolve()
+            try:
+                prior_path.relative_to(allowed_prior_root)
+                run_path.relative_to(allowed_run_root)
+            except ValueError:
+                return _send_json(self, {'ok': False, 'message': 'paths must be under irl_priors/ and python_mappo/auto_reward_runs/'}, 400)
+            if not prior_path.exists():
+                return _send_json(self, {'ok': False, 'message': f'prior file not found: {prior_rel}'}, 404)
+            if not run_path.exists():
+                return _send_json(self, {'ok': False, 'message': f'auto_reward run dir not found: {run_rel}'}, 404)
+            report = cross_validate(prior_path, run_path)
+            # Persist for later retrieval — saved alongside other irl_priors artifacts.
+            out_dir = ROOT / 'irl_priors'
+            out_dir.mkdir(parents=True, exist_ok=True)
+            out_path = out_dir / f"cross_validate_{time.strftime('%Y%m%d_%H%M%S')}.json"
+            out_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
+            return _send_json(self, {'ok': True, 'report': report, 'path': str(out_path.relative_to(ROOT))})
+        except Exception as e:
+            return _send_json(self, {'ok': False, 'message': str(e)}, 500)
+
+    def _handle_game_auto_reward_runs(self, parsed):
+        """List auto_reward_runs subdirs so the cross-validation panel can
+        present a dropdown of available runs."""
+        try:
+            ar_root = ROOT / 'python_mappo' / 'auto_reward_runs'
+            if not ar_root.exists():
+                return _send_json(self, {'ok': True, 'runs': []})
+            runs = []
+            for d in sorted(ar_root.iterdir()):
+                if not d.is_dir():
+                    continue
+                n_trials = len(list(d.glob('trial_*')))
+                if n_trials == 0:
+                    continue
+                runs.append({
+                    'path': str(d.relative_to(ROOT)),
+                    'name': d.name,
+                    'n_trials': n_trials,
+                })
+            return _send_json(self, {'ok': True, 'runs': runs})
+        except Exception as e:
+            return _send_json(self, {'ok': False, 'message': str(e)}, 500)
+
+    def _handle_game_irl_list(self, parsed):
+        """List irl_prior_*.json under irl_priors/ for the cross-validation
+        panel's prior dropdown."""
+        try:
+            priors_dir = ROOT / 'irl_priors'
+            if not priors_dir.exists():
+                return _send_json(self, {'ok': True, 'priors': []})
+            out = []
+            for f in sorted(priors_dir.glob('irl_prior_*.json'), reverse=True):
+                out.append({
+                    'path': str(f.relative_to(ROOT)),
+                    'name': f.name,
+                    'mtime': f.stat().st_mtime,
+                })
+            return _send_json(self, {'ok': True, 'priors': out})
         except Exception as e:
             return _send_json(self, {'ok': False, 'message': str(e)}, 500)
 

@@ -100,14 +100,122 @@ class PlaySession:
         )
 
     def _replay(self):
-        """Rebuild env from scratch and apply all accepted user_steps."""
+        """Rebuild env from scratch and apply all accepted user_steps.
+        Each step is in the rich normalized shape produced by
+        _normalize_decision (auto vs custom setup is preserved)."""
         self._reset_env()
-        for step_decisions in self.user_steps:
-            actions = self._decisions_to_action_vector(step_decisions)
-            self.env.step(actions)
+        saved = self.user_steps
+        self.user_steps = []
+        for step_decisions in saved:
+            # submit_step will validate, mutate env, and append to user_steps.
+            self.submit_step(step_decisions)
 
     # ------------------------------------------------------------------
     # action translation
+
+    def _normalize_decision(self, raw) -> Dict:
+        """Normalize a per-crane decision into {lift_id, setup_x?, setup_y?}.
+
+        Accepted shapes:
+          - None / '' / '__idle__'         → {lift_id: None}
+          - 'L4'                            → {lift_id: 'L4'} (auto setup)
+          - {'lift_id': 'L4'}               → {lift_id: 'L4'} (auto setup)
+          - {'lift_id': 'L4', 'setup_x': .., 'setup_y': ..} → user-supplied
+        """
+        if raw in (None, '', '__idle__'):
+            return {'lift_id': None}
+        if isinstance(raw, str):
+            return {'lift_id': raw}
+        if isinstance(raw, dict):
+            lift_id = raw.get('lift_id') or raw.get('liftId')
+            if not lift_id:
+                return {'lift_id': None}
+            out: Dict = {'lift_id': str(lift_id)}
+            if raw.get('setup_x') is not None and raw.get('setup_y') is not None:
+                out['setup_x'] = float(raw['setup_x'])
+                out['setup_y'] = float(raw['setup_y'])
+            return out
+        raise ValueError(f"unsupported decision shape: {raw!r}")
+
+    def _execute_step_with_setups(self, decisions: Dict[str, Dict]):
+        """Apply one step honoring user-supplied setup positions where given,
+        otherwise falling back to env.candidate_outcome's auto setup.
+
+        Mirrors env.step's order (earliest-available crane first) and its
+        bookkeeping (events list, restricted/hard/soft totals). Raises
+        ValueError on validation failure BEFORE mutating env state.
+        """
+        env = self.env
+        order = sorted(range(env.nC), key=lambda i: env.cranes[i].available)
+        crane_id_by_idx = {i: c.id for i, c in enumerate(env.cranes)}
+        lift_idx_by_id = {l.id: i for i, l in enumerate(env.lifts)}
+        # Phase 1: precompute outcomes + validate everything (no env mutation)
+        planned: List[Dict] = []
+        used: set = set()
+        soft_total = 0
+        any_assigned = False
+        for ci in order:
+            crane_id = crane_id_by_idx[ci]
+            decision = decisions.get(crane_id, {'lift_id': None})
+            lift_id = decision.get('lift_id')
+            if not lift_id:
+                continue
+            any_assigned = True
+            li = lift_idx_by_id.get(lift_id)
+            if li is None:
+                raise ValueError(f"unknown lift id: {lift_id}")
+            if env.lifts[li].done:
+                raise ValueError(f"lift {lift_id} is already completed")
+            if li in used:
+                raise ValueError(f"lift {lift_id} already assigned to another crane in this step")
+            if 'setup_x' in decision and 'setup_y' in decision:
+                out = env.outcome_for_setup(ci, li, decision['setup_x'], decision['setup_y'])
+            else:
+                # Fall back to the auto-selected setup point.
+                out = env.candidate_outcome(ci, li)
+            if out.get('restricted'):
+                cap = out.get('capacityMargin')
+                if cap is not None and cap < -1e-6:
+                    reason = (
+                        f"크레인 {crane_id}{'(드래그 위치)' if 'setup_x' in decision else ''}에서 "
+                        f"{lift_id}({out.get('weightT'):.1f}t)는 정격 초과 — "
+                        f"정격 {out.get('capacityAtActual'):.1f}t (여유 {cap:+.1f}t)"
+                    )
+                elif out.get('actual', 0) > out.get('maxRadius', 0) + 1e-6:
+                    reason = (
+                        f"크레인 {crane_id} 위치가 {lift_id}의 허용반경 "
+                        f"{out.get('maxRadius'):.1f}m를 초과 (실제 {out.get('actual'):.1f}m)"
+                    )
+                else:
+                    reason = f"크레인 {crane_id}의 위치가 제한구역 또는 정격 곡선 밖에 있습니다"
+                raise ValueError(reason)
+            # Hard interference vs other already-planned events of THIS step.
+            # risk_counts reads event-shaped dicts; build a minimal one per planned out.
+            planned_events_for_risk = [{
+                'start': p['out']['start'], 'finish': p['out']['finish'],
+                'liftStart': p['out']['liftStart'], 'liftFinish': p['out']['liftFinish'],
+                'radiusCenterX': p['out']['sx'], 'radiusCenterY': p['out']['sy'],
+                'actualLiftRadius': p['out']['actual'],
+                'craneRadius': env.crane_radius,
+            } for p in planned]
+            hard, soft = env.risk_counts(out, planned_events_for_risk)
+            if hard > 0:
+                raise ValueError(
+                    f"크레인 {crane_id}의 위치가 다른 크레인의 양중반경과 충돌합니다 (hard interference)"
+                )
+            used.add(li)
+            planned.append({'ci': ci, 'li': li, 'out': out, 'soft': soft})
+            soft_total += soft
+        if not any_assigned:
+            raise ValueError("적어도 한 크레인에는 양중을 배정해야 합니다")
+        # Phase 2: apply (mutates env). Order matters — replicate the order list.
+        env.step_count += 1
+        for p in planned:
+            event = env.apply_planned_event(p['ci'], p['li'], p['out'],
+                                              soft=p['soft'], hard=0)
+            p['event'] = event
+        if env.done_count() >= env.nL:
+            env._apply_final_teardowns(rewards=None)
 
     def _decisions_to_action_vector(self, decisions: Dict[str, Optional[str]]) -> List[int]:
         """Translate {crane_id: lift_id_or_None} into the slot-action vector
@@ -183,6 +291,10 @@ class PlaySession:
                         else round(float(out_outcome["capacityMargin"]), 2)
                     ),
                     "restricted": bool(out_outcome.get("restricted")),
+                    # Frontend uses these to render the draggable setup handle.
+                    "max_radius": round(float(out_outcome.get("maxRadius") or env.crane_radius), 2),
+                    "auto_setup_x": round(float(out_outcome.get("sx", 0.0)), 2),
+                    "auto_setup_y": round(float(out_outcome.get("sy", 0.0)), 2),
                 })
             out[c.id] = cand_list
         return out
@@ -279,24 +391,30 @@ class PlaySession:
     # ------------------------------------------------------------------
     # session ops
 
-    def submit_step(self, decisions: Dict[str, Optional[str]]):
-        """Accept a step. `decisions` maps crane_id → lift_id (or None / '__idle__'
-        to idle that crane this step). Validates first, only mutates env on
-        success. Raises ValueError on invalid input.
+    def submit_step(self, decisions: Dict):
+        """Accept a step. `decisions[crane_id]` can be:
+          - None / '' / '__idle__': idle that crane this step
+          - 'L4' (lift id string): assign that lift with auto setup
+          - {'lift_id': 'L4'}: same as above
+          - {'lift_id': 'L4', 'setup_x': 30.0, 'setup_y': 45.5}: user-supplied
+            crane setup position
 
-        Returns the new state dict.
+        Validates first; only mutates env on success. Raises ValueError on
+        invalid input. Returns the new state dict.
         """
         if self.env.is_done():
             raise ValueError("session already finished")
-        # Validate by re-running translation. _decisions_to_action_vector
-        # raises ValueError before any env mutation occurs.
-        actions = self._decisions_to_action_vector(decisions)
-        if not any(decisions.get(c.id) not in (None, "", "__idle__") for c in self.env.cranes):
-            raise ValueError("적어도 한 크레인에는 양중을 배정해야 합니다")
-        self.env.step(actions)
-        # Persist the decisions verbatim so undo / replay reproduces exactly
-        # the same trajectory.
-        normalized = {c.id: decisions.get(c.id) or None for c in self.env.cranes}
+        normalized = {c.id: self._normalize_decision(decisions.get(c.id)) for c in self.env.cranes}
+        # All steps go through _execute_step_with_setups so the user gets the
+        # SAME strict feedback whether they dragged a setup point or not. env.step's
+        # behavior of silently swapping a hard-interfering lift for a feasible
+        # alternative is desirable for RL training but confusing in a human-play
+        # UI ("I clicked L5 but it executed L3?"); we surface a clear error here
+        # instead. The auto branch in _execute_step_with_setups uses
+        # env.candidate_outcome so the auto setup math is unchanged.
+        self._execute_step_with_setups(normalized)
+        # Persist the normalized decisions so undo / replay reproduces the
+        # exact trajectory (including custom setup positions).
         self.user_steps.append(normalized)
         return self.state()
 
