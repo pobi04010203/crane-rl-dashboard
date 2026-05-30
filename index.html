@@ -19,10 +19,10 @@
     table{width:100%;border-collapse:collapse;overflow:hidden;border-radius:12px}th,td{border-bottom:1px solid var(--line);padding:10px;text-align:left;font-size:13px}th{color:#bfdbfe;background:#0b1220}tr:hover td{background:#172033}
     .canvas-wrap{position:relative}canvas{width:100%;height:460px;background:#020617;border:1px solid var(--line);border-radius:14px;display:block}.note{font-size:13px;color:var(--muted)}.ok{color:var(--good)}.warn{color:var(--warn)}.bad{color:var(--bad)}
     .canvas-wrap.site{display:flex;flex-direction:column;align-items:center;gap:6px}
-    canvas.site-canvas{width:100%;max-width:720px;aspect-ratio:1/1;height:auto;cursor:grab;touch-action:none}
+    canvas.site-canvas{width:100%;aspect-ratio:1/1;height:auto;cursor:grab;touch-action:none}
     canvas.site-canvas.panning{cursor:grabbing}
     canvas.site-canvas.preview{max-width:360px;cursor:default}
-    .site-toolbar{display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%;max-width:720px;font-size:12px;color:var(--muted)}
+    .site-toolbar{display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%;font-size:12px;color:var(--muted)}
     .site-toolbar .site-hint{flex:1}
     .site-toolbar .site-reset{width:auto;padding:4px 10px;font-size:12px;background:#334155;border-color:#475569;font-weight:500;margin:0}
     .row{display:flex;gap:10px;align-items:center}.row>*{flex:1}.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre-wrap;background:#0b1220;border:1px solid var(--line);border-radius:12px;padding:12px;max-height:260px;overflow:auto}
@@ -62,6 +62,40 @@
     .mm-save.dirty{background:#1d4ed8;border-color:#2563eb}
     .progress-track{height:12px;border:1px solid var(--line);border-radius:999px;background:#0b1220;overflow:hidden}
     .progress-fill{height:100%;width:0;background:linear-gradient(90deg,#38bdf8,#22c55e);transition:width .2s}
+    .lift-weight-control{display:flex;align-items:center;gap:6px;min-width:170px}
+    .lift-weight-input{margin-top:0;min-width:90px;text-align:right;font-variant-numeric:tabular-nums}
+    .lift-weight-input::-webkit-outer-spin-button,.lift-weight-input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+    .lift-weight-input[type=number]{appearance:textfield;-moz-appearance:textfield}
+    .lift-weight-step{flex:0 0 32px;width:32px;height:32px;margin-top:0;padding:0;border-radius:8px;font-size:14px;line-height:1}
+    .game-hud{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin:10px 0}
+    .game-hud .metric{padding:10px}
+    .game-hud .metric b{font-size:20px}
+    .game-crane-card{background:#0b1220;border:1px solid var(--line);border-radius:12px;padding:12px;margin:8px 0}
+    .game-crane-card h3{margin:0 0 6px;font-size:15px;color:#bfdbfe}
+    .game-crane-card .crane-status{font-size:12px;color:var(--muted);margin-bottom:8px}
+    .game-cands{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:6px}
+    .game-cand-btn{background:#172033;border:1px solid #334155;border-radius:10px;padding:8px;cursor:pointer;text-align:left;color:var(--text);font-family:inherit;font-size:12px;line-height:1.5;transition:all .12s}
+    .game-cand-btn:hover{border-color:var(--accent);background:#1e2b44}
+    .game-cand-btn.selected{border-color:var(--good);background:#064e3b;color:#a7f3d0}
+    .game-cand-btn.idle{background:#1f2937;color:#94a3b8}
+    .game-cand-btn.idle.selected{border-color:#a78bfa;background:#3b1f5a;color:#ddd6fe}
+    .game-cand-btn.soft{border-color:#a16207}
+    .game-cand-btn.soft.selected{border-color:var(--good);background:#064e3b}
+    .game-cand-meta{display:block;color:var(--muted);font-size:11px;margin-top:3px}
+    .game-cand-meta.warn{color:#fbbf24}
+    .game-disabled-overlay{opacity:.55;pointer-events:none}
+    .game-section{background:rgba(11,18,32,.6);border:1px solid var(--line);border-radius:12px;padding:14px;margin-top:12px}
+    .game-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+    .game-actions button{width:auto;flex:0 0 auto;padding:9px 16px;font-size:14px}
+    .game-leader-table{margin-top:10px}
+    .game-leader-table th{font-size:12px}
+    .game-leader-table td{font-size:12px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+    canvas#gameCanvas{height:auto;aspect-ratio:1/1}
+    .game-cat-bar{display:flex;align-items:center;gap:8px;margin:4px 0;font-size:12px}
+    .game-cat-bar .cat-name{width:130px;color:#cbd5e1}
+    .game-cat-bar .cat-track{flex:1;height:10px;border-radius:6px;background:#0b1220;border:1px solid #334155;overflow:hidden}
+    .game-cat-bar .cat-fill{height:100%;background:linear-gradient(90deg,#0ea5e9,#22c55e)}
+    .game-cat-bar .cat-val{width:80px;text-align:right;font-variant-numeric:tabular-nums;color:#bfdbfe}
   </style>
 </head>
 <body>
@@ -76,6 +110,7 @@
     <button class="tab-btn" id="tabBtn-autoReward" onclick="showTab('autoReward')">보상 계수 자동 탐색</button>
     <button class="tab-btn" id="tabBtn-models" onclick="showTab('models'); refreshModelManager()">모델 관리</button>
     <button class="tab-btn" id="tabBtn-plan" onclick="showTab('plan')">AI 양중계획 생성</button>
+    <button class="tab-btn" id="tabBtn-game" onclick="showTab('game')">사람 풀이 (게임)</button>
     <button class="tab-btn" id="tabBtn-results" onclick="showTab('results')">결과/Replay</button>
   </nav>
   <section data-tab="model" class="active">
@@ -103,7 +138,41 @@
         <label>Seed runs<input id="trSeedRuns" type="number" value="10"><div style="display:flex;align-items:center;gap:6px;margin-top:6px;font-size:11px;color:#cbd5e1;font-weight:normal"><input type="checkbox" id="trEachEpisodeNew" onchange="updateSeedRunsUI()" style="width:auto;margin:0"><span>매 에피소드 새 시나리오</span></div><div id="trSeedRunsWarn" class="note" style="margin-top:4px;font-size:11px;color:#bae6fd;display:none">ⓘ Validation/Unseen start 가 학습 시드 범위 뒤로 자동 조정됩니다 (학습=base_seed~base_seed+episodes-1).</div></label>
         <label>고정 lift 시간<input id="trFixedDuration" type="number" step="0.1" value="25"></label>
         <label>Setup 시간<input id="trSetupTime" type="number" step="0.1" value="10"></label>
+        <label>해체 시간<input id="trTeardownTime" type="number" step="0.1" value="5"></label>
         <label>Crane working radius<input id="trCraneRadius" type="number" step="0.1" value="18"></label>
+        <label>기본 양중중량(t)<input id="trDefaultLiftWeight" type="number" min="0" max="50" step="0.1" value="15"></label>
+        <label>양중중량 최소(t)<input id="trLiftWeightMin" type="number" min="0" max="50" step="0.1" value="5"></label>
+        <label>양중중량 최대(t)<input id="trLiftWeightMax" type="number" min="0" max="50" step="0.1" value="30"></label>
+        <label>현장 크기 (m)<input id="trSiteSize" type="number" min="1" step="1" value="100" onchange="setSiteSize(this.value)"></label>
+        <details style="grid-column:1/-1;border:1px solid var(--line);border-radius:10px;background:rgba(15,23,42,.35);padding:8px 12px" ontoggle="if(this.open)drawCapacityCurvePreview()">
+          <summary style="cursor:pointer;font-weight:600;color:#e2e8f0;user-select:none">정격하중 곡선 <span class="hint" style="font-weight:normal">반경별 최대 양중중량(t) · 클릭해서 펼치기/접기</span></summary>
+          <div style="margin-top:10px">
+            <div style="overflow-x:auto;border:1px solid var(--line);border-radius:10px;background:rgba(15,23,42,.55)">
+              <table style="min-width:520px">
+                <thead><tr><th>작업 반경(m)</th><th>최대 양중중량(t)</th><th style="width:70px"></th></tr></thead>
+                <tbody id="capacityCurveBody"></tbody>
+              </table>
+            </div>
+            <div class="row" style="margin-top:8px;gap:8px;align-items:center">
+              <button class="secondary" style="flex:0 0 auto;width:auto;padding:6px 12px;font-size:12px" onclick="addCapacityCurveRow()">행 추가</button>
+              <button class="secondary" style="flex:0 0 auto;width:auto;padding:6px 12px;font-size:12px" onclick="resetCapacityCurveRows()">기본값 복원</button>
+              <span class="hint">작은 반경에서 큰 하중, 큰 반경에서 작은 하중 순으로 입력하세요.</span>
+            </div>
+            <div style="margin-top:10px">
+              <div style="display:flex;justify-content:space-between;align-items:baseline;font-size:12px;color:#cbd5e1;margin-bottom:6px">
+                <span>곡선 미리보기 <span class="hint" style="font-size:11px">(계단식 보간: 점 사이 반경은 다음 점의 용량을 사용)</span></span>
+              </div>
+              <canvas id="capacityCurvePreview" width="800" height="200" style="display:block;width:100%;background:#020617;border:1px solid var(--line);border-radius:8px"></canvas>
+            </div>
+            <textarea id="craneCapacityCurveText" style="display:none">3,50
+5,45
+8,32
+10,25
+12,20
+15,14
+18,10</textarea>
+          </div>
+        </details>
       </div>
     </details>
     <details class="section">
@@ -230,6 +299,15 @@
         <div class="metric"><span>최고 makespan</span><b id="tgBestMakespan">-</b></div>
         <div class="metric"><span>평균 완료율</span><b id="tgComplete">-</b></div>
       </div>
+      <div style="margin-top:12px">
+        <div style="display:flex;justify-content:space-between;align-items:baseline;font-size:12px;color:#cbd5e1;margin-bottom:6px">
+          <span>전체 진행률 <span class="hint" style="font-size:11px">(100% = 모델이 AI 양중계획 화면에서 선택 가능해진 시점)</span></span>
+          <span id="trainProgressBarLabel" style="font-weight:600;color:#e2e8f0">0%</span>
+        </div>
+        <div style="background:rgba(15,23,42,.7);border:1px solid var(--line);border-radius:999px;height:14px;overflow:hidden">
+          <div id="trainProgressBar" style="height:100%;width:0%;background:linear-gradient(90deg,#22c55e,#38bdf8);transition:width 0.4s ease"></div>
+        </div>
+      </div>
       <div class="chart-card" style="margin-top:12px">
         <h3>현재 학습 중인 에피소드 <span id="trainPreviewLabel" style="font-size:12px;color:#94a3b8;font-weight:normal;margin-left:6px">-</span></h3>
         <canvas id="trainEpisodePreview" class="site-canvas preview" width="360" height="360" style="display:block;background:#020617;border-radius:8px"></canvas>
@@ -239,7 +317,7 @@
         <div class="chart-card"><h3>Reward (학습)</h3><canvas id="trainRewardChart" width="520" height="240"></canvas></div>
         <div class="chart-card"><h3>Makespan (학습)</h3><canvas id="trainMakespanChart" width="520" height="240"></canvas></div>
         <div class="chart-card"><h3>Soft / HardMask / HardExecuted</h3><canvas id="trainInterChart" width="520" height="240"></canvas></div>
-        <div class="chart-card"><h3>Travel / Setup / Move</h3><canvas id="trainEffChart" width="520" height="240"></canvas></div>
+        <div class="chart-card"><h3>Travel / Setup / Teardown / Move</h3><canvas id="trainEffChart" width="520" height="240"></canvas></div>
       </div>
     </div>
     <div id="trainLog" class="mono">학습 로그가 여기에 표시됩니다.</div>
@@ -274,7 +352,7 @@
         <div class="metric"><span>Anchor</span><b id="arSiteAnchor">-</b></div>
       </div>
       <div class="canvas-wrap site" style="margin-top:12px">
-        <canvas id="arLayoutPreview" class="site-canvas" width="720" height="720"></canvas>
+        <canvas id="arLayoutPreview" class="site-canvas" width="1080" height="1080"></canvas>
         <div class="site-toolbar">
           <span class="site-hint">휠 = 줌 · 중간버튼/Shift+드래그 = 이동 · 더블클릭 = 보기 초기화</span>
           <button class="site-reset" type="button" onclick="resetSiteView('arLayoutPreview')">보기 초기화</button>
@@ -379,11 +457,17 @@
         <label>Max steps<input id="planMaxSteps" type="number" value="220"></label>
         <label>고정 lift 시간<input id="planFixedDuration" type="number" step="0.1" value="25"></label>
         <label>Setup 시간<input id="planSetupTime" type="number" step="0.1" value="10"></label>
+        <label>해체 시간<input id="planTeardownTime" type="number" step="0.1" value="5"></label>
         <label>Crane working radius<input id="planCraneRadius" type="number" step="0.1" value="18"></label>
+        <label>현장 크기 (m)<input id="planSiteSize" type="number" min="1" step="1" value="100" onchange="setSiteSize(this.value)"></label>
         <label>편집 대상<select id="planEditTarget"><option value="all">전체 선택</option><option value="crane">크레인만</option><option value="lift">양중물만</option><option value="zone">제한구역만</option></select></label>
       </div>
       <div class="row" style="margin-top:10px;gap:10px;align-items:flex-start;flex-wrap:wrap">
         <div id="planModelInfo" class="note" style="flex:1;min-width:280px;background:rgba(11,18,32,.55);border:1px solid var(--line);border-radius:10px;padding:10px;line-height:1.6">선택한 모델 정보가 여기에 표시됩니다.</div>
+        <div id="planModelLoadInfo" class="note" style="flex:1;min-width:280px;background:rgba(8,47,73,.22);border:1px solid #164e63;border-radius:10px;padding:10px;line-height:1.6">
+          <div id="planModelLoadInfoText">선택한 모델의 하중 범위와 정격하중 곡선이 여기에 표시됩니다.</div>
+          <canvas id="planCapacityCurvePreview" width="600" height="170" style="display:none;width:100%;margin-top:10px;background:#020617;border:1px solid var(--line);border-radius:8px"></canvas>
+        </div>
         <button class="secondary" onclick="loadModelList()" style="flex:0 0 auto;width:auto;padding:8px 14px">모델 목록 새로고침</button>
       </div>
     </details>
@@ -400,6 +484,16 @@
       <button class="secondary" style="flex:0 0 auto;width:auto;padding:8px 14px" onclick="deletePlanSelection()">선택 삭제</button>
       <button class="secondary" style="flex:0 0 auto;width:auto;padding:8px 14px" onclick="clearAllPlanItems()">전체 비우기</button>
     </div>
+    <details class="section" open>
+      <summary>양중물 무게 설정 <span class="hint">각 양중물 0~50t</span></summary>
+      <div style="overflow-x:auto;margin-top:10px">
+        <table style="min-width:560px">
+          <thead><tr><th>양중물</th><th>좌표</th><th>무게(t)</th><th>모델 정격 허용반경</th></tr></thead>
+          <tbody id="planLiftWeightBody"><tr><td colspan="4" class="note">양중물을 추가하거나 기본 배치를 생성하세요.</td></tr></tbody>
+        </table>
+      </div>
+      <p class="note">정격하중 곡선은 이 화면에서 수정하지 않습니다. 선택한 모델에 정격하중 곡선이 저장되어 있으면 그 곡선으로 허용반경을 계산하고, 없으면 단일 작업반경으로 계획합니다.</p>
+    </details>
     <details class="section">
       <summary>현재 배치로 학습 <span class="hint">캔버스 anchor + ±jitter 시나리오로 새 학습 시작</span></summary>
       <div class="row" style="margin-top:8px">
@@ -410,7 +504,7 @@
     </details>
     <p id="planStatus" class="note">크레인/양중물을 드래그해서 위치를 조정하세요. 좌표계는 0~100 현장 좌표입니다.</p>
     <div class="canvas-wrap site">
-      <canvas id="planCanvas" class="site-canvas" width="720" height="720"></canvas>
+      <canvas id="planCanvas" class="site-canvas" width="1080" height="1080"></canvas>
       <div class="site-toolbar">
         <span class="site-hint">휠 = 줌 · 중간버튼/Shift+드래그 = 지도 이동 · 더블클릭 = 보기 초기화 · 좌클릭 드래그 = 항목 이동 · 우클릭 = 삭제</span>
         <button class="site-reset" type="button" onclick="resetSiteView('planCanvas')">보기 초기화</button>
@@ -423,10 +517,151 @@
         <label>현장 배치 텍스트<textarea id="planLayoutText"></textarea></label>
         <div>
           <h3>입력 형식</h3>
-          <div class="mono">crane,C1,x,y\nlift,L1,x,y\nrestricted,RZ1,x1,y1,x2,y2\n\n예시:\ncrane,C1,12,20\ncrane,C2,75,25\nlift,L1,50,50\nrestricted,RZ1,40,40,60,60</div>
+          <div class="mono">crane,C1,x,y\nlift,L1,x,y,weightT\nrestricted,RZ1,x1,y1,x2,y2\n\n예시:\ncrane,C1,12,20\ncrane,C2,75,25\nlift,L1,50,50,18\nrestricted,RZ1,40,40,60,60</div>
         </div>
       </div>
     </details>
+  </section>
+
+  <section data-tab="game">
+    <h2>사람 풀이 (게임 모드)</h2>
+    <p class="note">시나리오를 직접 풀어 데이터를 남기고, 그 데이터로 보상 계수를 역추정(Bradley-Terry IRL)합니다. 플레이 도중에는 카테고리별 <b>원시 카운트</b>만 보이고, 가중합 점수와 등급은 제출 후에만 표시됩니다. 자세한 설계는 GAMIFICATION_BT_IRL_DESIGN.md.</p>
+
+    <details class="section" open>
+      <summary>1. 시나리오 선택 <span class="hint">tier · 시나리오 · nickname</span></summary>
+      <div class="grid" style="margin-top:10px">
+        <label>tier
+          <select id="gameTier" onchange="renderGameScenarioList()">
+            <option value="general">일반인</option>
+            <option value="expert">전문가</option>
+          </select>
+        </label>
+        <label>닉네임 (영문/한글/숫자/_-, 24자)<input id="gameNickname" maxlength="24" placeholder="ex) kim1234"></label>
+        <label>직무 (전문가 트랙, 선택)<input id="gameRole" maxlength="80" placeholder="ex) 양중계획 8년차"></label>
+        <label>&nbsp;<button class="secondary" onclick="loadGameScenarios()">시나리오 목록 새로고침</button></label>
+      </div>
+      <div style="overflow-x:auto;margin-top:10px">
+        <table id="gameScenarioTable" style="min-width:680px">
+          <thead><tr><th>ID</th><th>tier</th><th>이름</th><th>구성</th><th>설명</th><th></th></tr></thead>
+          <tbody><tr><td colspan="6" class="note">시나리오 로딩 중...</td></tr></tbody>
+        </table>
+      </div>
+    </details>
+
+    <details class="section">
+      <summary>Bradley-Terry IRL <span class="hint">제출된 plays로 보상 카테고리 가중치 역추정</span></summary>
+      <p class="note" style="margin:6px 0">전문가 plays + 휴리스틱 baseline을 비교 페어로 사용해 5개 카테고리 가중치를 추정합니다. 결과는 <code>irl_priors/irl_prior_*.json</code>에 저장되어 Phase 4의 auto_reward_opt 사전분포로 사용됩니다.</p>
+      <div class="grid" style="margin-top:8px">
+        <label>tier 필터
+          <select id="irlTier">
+            <option value="">전체</option>
+            <option value="general">일반인</option>
+            <option value="expert" selected>전문가</option>
+          </select>
+        </label>
+        <label>labeler
+          <select id="irlLabeler">
+            <option value="human_wins" selected>human_wins (인간이 baseline에 이김 가정)</option>
+            <option value="scorer_label">scorer_label (현재 가중치 기준 우열 — sanity check)</option>
+            <option value="mixed">mixed (둘 다 사용)</option>
+          </select>
+        </label>
+        <label>bootstrap iters<input id="irlBootstrap" type="number" min="0" step="50" value="200"></label>
+        <label>L2 정규화<input id="irlL2" type="number" min="0" step="0.1" value="1.0"></label>
+      </div>
+      <div class="game-actions">
+        <button class="good" onclick="runIrl()">IRL 추정 실행</button>
+        <button class="secondary" onclick="loadLatestIrl()">최신 prior 불러오기</button>
+        <span id="irlStatus" class="note" style="align-self:center">아직 실행되지 않음.</span>
+      </div>
+      <div id="irlResult" style="margin-top:12px"></div>
+    </details>
+
+    <details class="section">
+      <summary>리더보드 <span class="hint">tier·시나리오별 점수 분포 (제출된 plays 집계)</span></summary>
+      <div class="row" style="margin-top:8px;flex-wrap:wrap;gap:10px">
+        <button class="secondary" style="flex:0 0 auto;width:auto;padding:7px 14px" onclick="loadGameLeaderboard()">리더보드 새로고침</button>
+        <span class="note" id="gameLeaderStatus" style="flex:1">아직 로드되지 않음.</span>
+      </div>
+      <div id="gameLeaderHost" style="margin-top:10px"></div>
+    </details>
+
+    <div id="gameSessionRoot" style="display:none">
+      <details class="section" open>
+        <summary>2. 플레이 <span class="hint" id="gameScenarioHint"></span></summary>
+        <div class="game-hud">
+          <div class="metric"><span>완료</span><b id="gameMDone">-</b></div>
+          <div class="metric"><span>현재 makespan</span><b id="gameMMakespan">-</b></div>
+          <div class="metric"><span>soft 간섭</span><b id="gameMSoft">-</b></div>
+          <div class="metric"><span>부하 균형 (jobs min/max)</span><b id="gameMJobBal">-</b></div>
+          <div class="metric"><span>시간 균형 (busy min/max)</span><b id="gameMTimeBal">-</b></div>
+          <div class="metric"><span>step / undo</span><b id="gameMStep">-</b></div>
+        </div>
+        <div class="canvas-wrap site">
+          <canvas id="gameCanvas" class="site-canvas" width="900" height="900"></canvas>
+          <div class="site-toolbar">
+            <span class="site-hint">파란 사각형 = 크레인 현재 setup 위치 · 주황 원 = 미완료 양중 · 회색 원 = 완료 양중 · 붉은 영역 = 제한구역. 휠 = 줌, 중간버튼/Shift+드래그 = 이동, 더블클릭 = 보기 초기화.</span>
+            <button class="site-reset" type="button" onclick="resetSiteView('gameCanvas')">보기 초기화</button>
+          </div>
+        </div>
+        <div id="gameCranePanel" class="game-section">
+          <p class="note" style="margin:0 0 6px">각 크레인에 이번 step에서 할당할 양중을 하나씩 선택하세요. "이번 step idle"은 그 크레인은 한 step 대기. 같은 양중을 두 크레인에 배정할 수 없습니다.</p>
+          <div id="gameCraneCards"></div>
+        </div>
+        <div class="game-actions">
+          <button class="good" onclick="gameStep()">다음 step 진행</button>
+          <button class="secondary" onclick="gameUndo()">Undo (마지막 step 취소)</button>
+          <button class="secondary" onclick="gameRestart()">처음부터 다시</button>
+          <button class="secondary" onclick="gameDrop()">세션 종료 (제출 안 함)</button>
+          <button class="good" onclick="gameSubmit()" id="gameSubmitBtn">제출 (미완료 시 확인 후 저장)</button>
+        </div>
+        <p id="gameStatus" class="note">세션이 시작되었습니다.</p>
+      </details>
+    </div>
+
+    <div id="gameResultRoot" style="display:none">
+      <details class="section" open>
+        <summary>3. 제출 결과 <span class="hint">원시 카테고리 + 사후 가중합 (현재 시스템 가중치 기준)</span></summary>
+        <p class="note" style="margin:0 0 8px">사후 가중합은 현재 <code>scorer.py</code>의 기본 가중치로 계산됩니다. IRL의 목적은 이 가중치를 <b>인간 데이터로 재추정</b>하는 것이므로 이 점수는 <b>참고용</b>입니다.</p>
+        <div class="cards">
+          <div class="metric"><span>완료</span><b id="gameRDone">-</b></div>
+          <div class="metric"><span>Makespan</span><b id="gameRMakespan">-</b></div>
+          <div class="metric"><span>soft 간섭</span><b id="gameRSoft">-</b></div>
+          <div class="metric"><span>총점 (사후 참고)</span><b id="gameRScore">-</b></div>
+          <div class="metric"><span>등급 (사후 참고)</span><b id="gameRGrade">-</b></div>
+        </div>
+        <div id="gameResultCats" style="margin-top:10px"></div>
+        <p id="gameResultMeta" class="note" style="margin-top:8px"></p>
+        <div class="game-actions">
+          <button class="secondary" onclick="hideGameResult(); document.getElementById('gameScenarioTable').scrollIntoView({behavior:'smooth'})">다른 시나리오 풀기</button>
+        </div>
+      </details>
+
+      <details class="section" open id="gamePrefSection" style="display:none">
+        <summary>4. AI와 비교 후 선호 라벨링 <span class="hint">explicit pairwise preference (Phase 5)</span></summary>
+        <p class="note" style="margin:0 0 6px">동일 시나리오에 AI 휴리스틱 결과를 얹어 본인 결과와 나란히 비교하고, 어느 쪽이 나은지 라벨링합니다. 이 라벨은 BT IRL의 직접 신호로 사용됩니다.</p>
+        <div class="row" style="flex-wrap:wrap;gap:10px;margin-top:6px">
+          <label>AI 정책
+            <select id="gamePrefAiPolicy">
+              <option value="nearest">nearest-lift-first</option>
+              <option value="random">random</option>
+              <option value="radiusPriority">same-radius-priority</option>
+            </select>
+          </label>
+          <label>&nbsp;<button class="secondary" onclick="loadGameBaseline()">AI 결과 생성</button></label>
+        </div>
+        <div id="gamePrefCompare" style="margin-top:10px"></div>
+        <div id="gamePrefDecisionRoot" style="display:none">
+          <label style="display:block;margin-top:10px">선택 이유 (선택 사항)<input id="gamePrefReason" maxlength="240" placeholder="ex) makespan은 비슷한데 부하 균형이 더 좋아서"></label>
+          <div class="game-actions">
+            <button class="good" onclick="submitPreference('human')">내 결과가 더 낫다</button>
+            <button class="good" onclick="submitPreference('ai')">AI 결과가 더 낫다</button>
+            <button class="secondary" onclick="submitPreference('tie')">비슷함 (정보 없음, 통계에서 제외)</button>
+          </div>
+          <p id="gamePrefStatus" class="note"></p>
+        </div>
+      </details>
+    </div>
   </section>
 
   <section data-tab="results">
@@ -453,7 +688,7 @@
       <div class="metric"><span>Makespan</span><b id="mMakespan">-</b></div>
       <div class="metric"><span>Soft / HardExecuted / HardMask</span><b id="mInterference">-</b></div>
       <div class="metric"><span>RestrictedMask / Executed / Detour</span><b id="mRestricted">-</b></div>
-      <div class="metric"><span>Travel / Setup / Move</span><b id="mEff">-</b></div>
+      <div class="metric"><span>Travel / Setup / Teardown / Move</span><b id="mEff">-</b></div>
     </div>
   </section>
 
@@ -480,8 +715,8 @@
   <section data-tab="results">
     <h2>6. Baseline 비교</h2>
     <table>
-      <thead><tr><th>Policy</th><th>완료율</th><th>Makespan</th><th>Soft</th><th>HardExecuted</th><th>HardMask</th><th>RestrictedMask</th><th>Travel</th><th>Setup</th><th>Move</th></tr></thead>
-      <tbody id="compareRows"><tr><td colspan="10" class="note">결과를 불러오면 표시됩니다.</td></tr></tbody>
+      <thead><tr><th>Policy</th><th>완료율</th><th>Makespan</th><th>Soft</th><th>HardExecuted</th><th>HardMask</th><th>RestrictedMask</th><th>Travel</th><th>Setup</th><th>Teardown</th><th>Move</th></tr></thead>
+      <tbody id="compareRows"><tr><td colspan="11" class="note">결과를 불러오면 표시됩니다.</td></tr></tbody>
     </table>
   </section>
 
@@ -495,7 +730,7 @@
     </div>
     <p id="replayInfo" class="note">Replay 대기 중입니다.</p>
     <div class="canvas-wrap site">
-      <canvas id="replayCanvas" class="site-canvas" width="720" height="720"></canvas>
+      <canvas id="replayCanvas" class="site-canvas" width="1080" height="1080"></canvas>
       <div class="site-toolbar">
         <span class="site-hint">휠 = 줌 · 중간버튼/Shift+드래그 = 지도 이동 · 더블클릭 = 보기 초기화</span>
         <button class="site-reset" type="button" onclick="resetSiteView('replayCanvas')">보기 초기화</button>
@@ -506,7 +741,7 @@
 
   <section data-tab="results">
     <h2>8. 양중 간트 차트</h2>
-    <p class="note">행 = 크레인, X축 = 시간(분). 막대 한 칸 = 한 lift 작업. 회색 = travel(이동), 주황 = setup(준비), 크레인 고유색 = hoist(양중), <b style="color:#fb7185">핑크</b> = soft 간섭 발생 양중. 청록 점선 = 현재 replay 시각. 막대 위쪽 점 = 빨강(hard)·보라(restricted) 간섭 표시. 헤더 우측에 soft 간섭 총 횟수와 발생 양중 수가 표시됩니다.</p>
+    <p class="note">행 = 크레인, X축 = 시간(분). 막대 한 칸 = 한 lift 작업. 보라 = teardown(해체), 회색 = travel(이동), 주황 = setup(설치), 크레인 고유색 = hoist(양중). 청록 점선 = 현재 replay 시각. 막대 위쪽 <b style="color:#ef4444">빨간 점</b> = soft 간섭에 연루된 양중(페어 양쪽 크레인 모두 표시). 헤더: "Soft 간섭 N건"은 페어 수(보상 계산값), "양중물 M개"는 연루된 distinct 양중 수, "크레인 K대"는 연루된 distinct 크레인 수.</p>
     <div class="canvas-wrap"><canvas id="ganttCanvas" width="1100" height="420"></canvas></div>
   </section>
 
@@ -516,37 +751,212 @@
   </section>
 </main>
 <script>
-const W=100,H=100;
+// World site dimensions in meters. Mutable so the dashboard can drive 0..W / 0..H
+// in JS while still passing site_width/site_height through to the Python env.
+// Changing this rescales coordinates but does NOT remap an already-trained model —
+// retrain when changing site size.
+let W=100,H=100;
+const _nativeFetch=window.fetch.bind(window);
+const _urlToken=new URLSearchParams(location.search).get('token');
+if(_urlToken) localStorage.setItem('craneDashboardToken', _urlToken);
+window.fetch=(input,init={})=>{
+  const token=localStorage.getItem('craneDashboardToken')||'';
+  const url=typeof input==='string'?input:(input&&input.url)||'';
+  const apiPath=url.startsWith('/api/') || (url && new URL(url, location.href).pathname.startsWith('/api/'));
+  if(token && apiPath){
+    init={...init,headers:{...(init.headers||{}),'X-Crane-Token':token}};
+  }
+  return _nativeFetch(input,init);
+};
+const LIFT_SETUP_INNER_FRACTION=0.85;
+const LIFT_SETUP_AREA_RINGS=4;
+const LIFT_SETUP_AREA_ANGLES=16;
+function setSiteSize(v){
+  const n=Math.max(1, Math.round(+v||0)||100);
+  if(n===W && n===H) return;
+  W=H=n;
+  // Re-clamp current plan layout so items stay inside the (possibly shrunk) site.
+  if(typeof planCranes!=='undefined') planCranes.forEach(c=>{c.x=clamp(c.x); c.y=clamp(c.y);});
+  if(typeof planLifts!=='undefined') planLifts.forEach(l=>{l.x=clamp(l.x); l.y=clamp(l.y);});
+  if(typeof planRestrictedZones!=='undefined') planRestrictedZones.forEach(z=>{z.x1=clamp(z.x1);z.y1=clamp(z.y1);z.x2=clamp(z.x2);z.y2=clamp(z.y2);});
+  _syncSiteSizeInputs();
+  if(typeof _refreshPlanUI==='function') _refreshPlanUI();
+  if(typeof syncAutoRewardLayoutInfo==='function') syncAutoRewardLayoutInfo();
+  if(typeof currentPolicyResult!=='undefined' && currentPolicyResult){_invalidateReplayBg(); drawReplayFrame(currentPolicyResult, replayTime);}
+}
+function _syncSiteSizeInputs(){
+  for(const id of ['planSiteSize','trSiteSize','arSiteSize']){
+    const el=document.getElementById(id);
+    if(el && +el.value !== W) el.value = W;
+  }
+}
+function _gridStep(){return Math.max(1, W/5);}
 let pyResult=null,currentLevel=null,currentPolicyResult=null,replayTime=0,replayTimer=null;
 // Cached offscreen canvas for the static replay layer (grid, restricted zones, idle lifts).
 // Regenerated only when the underlying result/layout changes — every replay tick just blits
 // this onto the live canvas and then draws the dynamic crane/lift overlay on top.
 let _replayBgCanvas=null, _replayBgKey=null;
-function _replayBgCacheKey(r){const cv=$('replayCanvas'); const v=_view(cv); const lifts=(r?.layout?.lifts||[]).map(l=>`${l.id}:${l.x},${l.y}`).join('|'); const zones=(r?.restrictedZones||r?.layout?.restrictedZones||[]).map(z=>`${z.id}:${z.x1},${z.y1},${z.x2},${z.y2}`).join('|'); return `${cv.width}x${cv.height}|${v.scale.toFixed(4)}|${v.panX.toFixed(3)}|${v.panY.toFixed(3)}|${lifts}|${zones}`;}
-function _renderReplayBackground(r){const live=$('replayCanvas'); const key=_replayBgCacheKey(r); if(_replayBgCanvas && _replayBgKey===key) return _replayBgCanvas; _replayBgCanvas=document.createElement('canvas'); _replayBgCanvas.width=live.width; _replayBgCanvas.height=live.height; _replayBgCanvas._view={..._view(live)}; _replayBgKey=key; const ctx=_replayBgCanvas.getContext('2d'); ctx.fillStyle='#020617'; ctx.fillRect(0,0,_replayBgCanvas.width,_replayBgCanvas.height); ctx.strokeStyle='#1e293b'; ctx.lineWidth=1; for(let g=0;g<=100;g+=20){ctx.beginPath();ctx.moveTo(sx(g,_replayBgCanvas),0);ctx.lineTo(sx(g,_replayBgCanvas),_replayBgCanvas.height);ctx.stroke();ctx.beginPath();ctx.moveTo(0,sy(g,_replayBgCanvas));ctx.lineTo(_replayBgCanvas.width,sy(g,_replayBgCanvas));ctx.stroke();} drawRestrictedZones(ctx,_replayBgCanvas,r?.restrictedZones||r?.layout?.restrictedZones||[]); return _replayBgCanvas;}
+function _replayBgCacheKey(r){const cv=$('replayCanvas'); const v=_view(cv); const lifts=resultLifts(r).map(l=>`${l.id}:${l.x},${l.y}:${liftWeight(l,r?.appliedConfig?.default_lift_weight_t)}:${l.ratedMaxRadius??''}`).join('|'); const zones=(r?.restrictedZones||r?.layout?.restrictedZones||[]).map(z=>`${z.id}:${z.x1},${z.y1},${z.x2},${z.y2}`).join('|'); return `${cv.width}x${cv.height}|${v.scale.toFixed(4)}|${v.panX.toFixed(3)}|${v.panY.toFixed(3)}|${lifts}|${zones}`;}
+function _renderReplayBackground(r){const live=$('replayCanvas'); const key=_replayBgCacheKey(r); if(_replayBgCanvas && _replayBgKey===key) return _replayBgCanvas; _replayBgCanvas=document.createElement('canvas'); _replayBgCanvas.width=live.width; _replayBgCanvas.height=live.height; _replayBgCanvas._view={..._view(live)}; _replayBgKey=key; const ctx=_replayBgCanvas.getContext('2d'); ctx.fillStyle='#020617'; ctx.fillRect(0,0,_replayBgCanvas.width,_replayBgCanvas.height); ctx.strokeStyle='#1e293b'; ctx.lineWidth=1; const _step=_gridStep(); for(let g=0;g<=W+1e-6;g+=_step){ctx.beginPath();ctx.moveTo(sx(g,_replayBgCanvas),0);ctx.lineTo(sx(g,_replayBgCanvas),_replayBgCanvas.height);ctx.stroke();ctx.beginPath();ctx.moveTo(0,sy(g,_replayBgCanvas));ctx.lineTo(_replayBgCanvas.width,sy(g,_replayBgCanvas));ctx.stroke();} drawRestrictedZones(ctx,_replayBgCanvas,r?.restrictedZones||r?.layout?.restrictedZones||[]); const lifts=resultLifts(r); drawLiftRatedRadiusZones(ctx,_replayBgCanvas,lifts,r?.appliedConfig?.crane_capacity_curve); return _replayBgCanvas;}
 function _invalidateReplayBg(){_replayBgCanvas=null; _replayBgKey=null;}
 const $=id=>document.getElementById(id);
 function fmt(n,d=1){return Number.isFinite(+n)?(+n).toFixed(d):'-'}
+function clampLiftWeight(v){const n=+v; return Number.isFinite(n)?Math.max(0,Math.min(50,n)):null;}
+function _selectedPlanMeta(){return (_selectedPlanModel?.()||{}).meta||null;}
+function _normalizeUiCapacityCurve(curve){
+  if(!Array.isArray(curve))return [];
+  return curve.map(p=>{
+      const rawRadius=p.radius ?? p[0], rawCapacity=p.capacityT ?? p.capacity ?? p[1];
+      if(rawRadius===''||rawRadius==null||rawCapacity===''||rawCapacity==null)return null;
+      return {radius:+rawRadius, capacityT:+rawCapacity};
+    })
+    .filter(Boolean)
+    .filter(p=>Number.isFinite(p.radius)&&Number.isFinite(p.capacityT)&&p.radius>=0&&p.capacityT>=0)
+    .sort((a,b)=>a.radius-b.radius);
+}
+function selectedPlanCapacityCurve(){const meta=_selectedPlanMeta(); const curve=_normalizeUiCapacityCurve(meta?.crane_capacity_curve); return curve.length?curve:null;}
+function defaultLiftWeightValue(){const meta=_selectedPlanMeta(); const raw=meta?.default_lift_weight_t ?? meta?.default_lift_weight ?? meta?.lift_weight_t ?? $('trDefaultLiftWeight')?.value ?? 15; return clampLiftWeight(raw) ?? 15;}
+function liftWeightRange(){const meta=_selectedPlanMeta(); let lo=+(meta?.lift_weight_min_t ?? meta?.lift_weight_min ?? $('trLiftWeightMin')?.value ?? 5), hi=+(meta?.lift_weight_max_t ?? meta?.lift_weight_max ?? $('trLiftWeightMax')?.value ?? 30); lo=clampLiftWeight(lo); hi=clampLiftWeight(hi); if(lo==null)lo=5; if(hi==null)hi=30; return lo<=hi?[lo,hi]:[hi,lo];}
+function liftWeight(l,fallback=null){const raw=l?.weightT ?? l?.weight_t ?? l?.weight ?? l?.loadWeightT ?? l?.load_weight_t ?? fallback ?? defaultLiftWeightValue(); return clampLiftWeight(raw) ?? defaultLiftWeightValue();}
+function liftHasCustomWeight(l){return l && (l.weightT!=null || l.weight_t!=null || l.weight!=null || l.loadWeightT!=null || l.load_weight_t!=null);}
+function liftPayload(l){return {id:l.id,x:+l.x,y:+l.y,weightT:liftWeight(l)};}
+function resultLifts(r){
+  const listed=r?.layout?.lifts||r?.lifts;
+  if(Array.isArray(listed)&&listed.length)return listed;
+  const by={};
+  (r?.events||[]).forEach(e=>{
+    if(e.liftId==null||e.liftX==null||e.liftY==null)return;
+    by[e.liftId]={id:e.liftId,x:+e.liftX,y:+e.liftY,weightT:e.loadWeightT,ratedMaxRadius:e.ratedMaxRadius};
+  });
+  return Object.values(by);
+}
+const DEFAULT_CAPACITY_CURVE=[
+  {radius:3,capacityT:50},
+  {radius:5,capacityT:45},
+  {radius:8,capacityT:32},
+  {radius:10,capacityT:25},
+  {radius:12,capacityT:20},
+  {radius:15,capacityT:14},
+  {radius:18,capacityT:10},
+];
+function parseCapacityCurveText(){
+  const text=$('craneCapacityCurveText')?.value||'';
+  const rows=[];
+  text.replace(/;/g,'\n').split(/\n+/).forEach(line=>{
+    const p=line.split(',').map(x=>x.trim()).filter(Boolean);
+    if(p.length<2)return;
+    const radius=+p[0], capacityT=+p[1];
+    if(Number.isFinite(radius)&&Number.isFinite(capacityT)&&radius>=0&&capacityT>=0)rows.push({radius,capacityT});
+  });
+  rows.sort((a,b)=>a.radius-b.radius);
+  return rows;
+}
+function _readCapacityCurveTableRows(){
+  const body=$('capacityCurveBody'); if(!body)return [];
+  return Array.from(body.querySelectorAll('tr')).map(tr=>({
+    radius:tr.querySelector('.cc-radius')?.value ?? '',
+    capacityT:tr.querySelector('.cc-capacity')?.value ?? '',
+  }));
+}
+function _syncCapacityCurveFromTable(){
+  const el=$('craneCapacityCurveText'); if(!el)return;
+  const rows=_normalizeUiCapacityCurve(_readCapacityCurveTableRows());
+  el.value=rows.map(p=>`${fmt(p.radius,2)},${fmt(p.capacityT,2)}`).join('\n');
+  renderTrainingCommand?.();
+  drawCapacityCurvePreview();
+}
+function _drawSteppedCapacityCurve(cv, pts){
+  if(!cv) return;
+  if(cv.clientWidth === 0) return;
+  const displayW = Math.round(cv.clientWidth);
+  if(displayW > 0 && cv.width !== displayW) cv.width = displayW;
+  const ctx=cv.getContext('2d'); const W=cv.width, H=cv.height, padL=38, padR=14, padT=12, padB=28;
+  ctx.fillStyle='#020617'; ctx.fillRect(0,0,W,H);
+  if(!pts || !pts.length){ctx.fillStyle='#94a3b8'; ctx.font='12px sans-serif'; ctx.fillText('정격하중 곡선 데이터 없음', padL, H/2); return;}
+  const rMax=Math.max(...pts.map(p=>p.r))*1.08 || 1, cMax=Math.max(...pts.map(p=>p.c))*1.12 || 1;
+  const x=r=>padL+(r/rMax)*(W-padL-padR), y=c=>H-padB-(c/cMax)*(H-padT-padB);
+  ctx.strokeStyle='#1e293b'; ctx.lineWidth=1;
+  for(let i=0;i<=4;i++){const yy=padT+(H-padT-padB)*i/4; ctx.beginPath(); ctx.moveTo(padL,yy); ctx.lineTo(W-padR,yy); ctx.stroke();}
+  ctx.fillStyle='#94a3b8'; ctx.font='10px sans-serif';
+  ctx.fillText(`${fmt(cMax,0)}t`, 4, padT+8); ctx.fillText('0', 28, H-padB+2);
+  ctx.fillText(`${fmt(rMax,0)}m`, W-padR-22, H-6); ctx.fillText('반경(m) →', W/2-26, H-6);
+  ctx.strokeStyle='#22c55e'; ctx.lineWidth=2; ctx.beginPath();
+  ctx.moveTo(x(0), y(pts[0].c)); ctx.lineTo(x(pts[0].r), y(pts[0].c));
+  for(let i=1;i<pts.length;i++){ctx.lineTo(x(pts[i-1].r), y(pts[i].c)); ctx.lineTo(x(pts[i].r), y(pts[i].c));}
+  ctx.stroke();
+  ctx.fillStyle='#f59e0b';
+  pts.forEach(p=>{ctx.beginPath(); ctx.arc(x(p.r), y(p.c), 3, 0, Math.PI*2); ctx.fill();});
+  ctx.fillStyle='#cbd5e1'; ctx.font='10px sans-serif';
+  pts.forEach(p=>{const lbl=`(${fmt(p.r,1)},${fmt(p.c,1)})`; const tw=ctx.measureText(lbl).width; const px=Math.min(W-padR-tw, x(p.r)+4); const py=Math.max(padT+10, y(p.c)-4); ctx.fillText(lbl, px, py);});
+}
+function _curveToSortedPoints(raw){
+  return (Array.isArray(raw)?raw:[]).map(p=>({r:+p.radius, c:+(p.capacityT??p.capacity)})).filter(p=>Number.isFinite(p.r)&&Number.isFinite(p.c)&&p.r>=0&&p.c>=0).sort((a,b)=>a.r-b.r);
+}
+function drawCapacityCurvePreview(){
+  _drawSteppedCapacityCurve($('capacityCurvePreview'), _curveToSortedPoints(parseCapacityCurveText()));
+}
+function drawPlanCapacityCurvePreview(curveData){
+  const cv=$('planCapacityCurvePreview'); if(!cv) return;
+  const pts=_curveToSortedPoints(curveData);
+  if(!pts.length){cv.style.display='none'; return;}
+  cv.style.display='block';
+  _drawSteppedCapacityCurve(cv, pts);
+}
+function refreshPlanCapacityCurvePreview(){const m=_selectedPlanModel(); drawPlanCapacityCurvePreview(m?.meta?.crane_capacity_curve);}
+function renderCapacityCurveTable(rows=null){
+  const body=$('capacityCurveBody'); if(!body)return;
+  const data=Array.isArray(rows)?rows:parseCapacityCurveText();
+  const shown=data.length?data:[{radius:'',capacityT:''}];
+  const cellValue=v=>(v===''||v==null)?'':(Number.isFinite(+v)?fmt(+v,2):'');
+  body.innerHTML=shown.map((p,i)=>`<tr>
+    <td><input class="cc-radius" type="number" min="0" step="0.1" value="${_escHtml(cellValue(p.radius))}" oninput="_syncCapacityCurveFromTable()" onchange="_syncCapacityCurveFromTable()"></td>
+    <td><input class="cc-capacity" type="number" min="0" max="50" step="0.1" value="${_escHtml(cellValue(p.capacityT))}" oninput="_syncCapacityCurveFromTable()" onchange="_syncCapacityCurveFromTable()"></td>
+    <td><button class="secondary" style="padding:4px 10px;font-size:12px" onclick="removeCapacityCurveRow(${i})">삭제</button></td>
+  </tr>`).join('');
+  _syncCapacityCurveFromTable();
+}
+function addCapacityCurveRow(){const rows=_readCapacityCurveTableRows(); rows.push({radius:'',capacityT:''}); renderCapacityCurveTable(rows);}
+function removeCapacityCurveRow(idx){const rows=_readCapacityCurveTableRows(); rows.splice(idx,1); renderCapacityCurveTable(rows);}
+function resetCapacityCurveRows(){setCapacityCurveText(DEFAULT_CAPACITY_CURVE);}
+function setCapacityCurveText(curve){
+  const el=$('craneCapacityCurveText'); if(!el||!Array.isArray(curve)||!curve.length)return;
+  el.value=_normalizeUiCapacityCurve(curve).map(p=>`${fmt(p.radius,2)},${fmt(p.capacityT,2)}`).join('\n');
+  renderCapacityCurveTable();
+}
+function ratedMaxRadiusForWeight(weightT,curve=parseCapacityCurveText(),fallback=+($('planCraneRadius')?.value)||18){
+  // Step semantics matching env.py: in (r_{i-1}, r_i] the rating is c_i, so weight w
+  // is allowed out to r_i whenever c_i >= w. Initial flat region [0, r_0] carries c_0.
+  if(!Array.isArray(curve)||!curve.length)return fallback;
+  const pts=curve.map(p=>({r:+p.radius, c:+(p.capacityT??p.capacity)})).filter(p=>Number.isFinite(p.r)&&Number.isFinite(p.c)).sort((a,b)=>a.r-b.r);
+  if(!pts.length)return fallback;
+  const w=Math.max(0,+weightT||0);
+  let best=null;
+  if(pts[0].c+1e-9>=w) best=pts[0].r;
+  for(let i=1;i<pts.length;i++){if(pts[i].c+1e-9>=w) best=best==null?pts[i].r:Math.max(best,pts[i].r);}
+  return best==null?-1:Math.min(fallback,Math.max(0,best));
+}
 function policyLabel(k){return k==='mappo'?'PyTorch MAPPO':k==='nearest'?'Nearest-lift-first':k==='radiusPriority'?'Same-radius-priority':k==='random'?'Random':k;}
 function levelName(l){return l?.level?.name || l?.name || 'Level';}
 function getLevels(){return pyResult?.levels || [];}
 function normalizeSummary(x){return x||{};}
-function importPyTorchResult(obj){pyResult=obj; const levels=getLevels(); const sel=$('levelSelect'); sel.innerHTML=levels.map((l,i)=>`<option value="${i}">${levelName(l)}</option>`).join(''); $('loadStatus').textContent=`로드 완료: ${levels.length}개 level`; renderSelection();}
+function importPyTorchResult(obj){pyResult=obj; const levels=getLevels(); const sel=$('levelSelect'); sel.innerHTML=levels.map((l,i)=>`<option value="${i}">${_escHtml(levelName(l))}</option>`).join(''); $('loadStatus').textContent=`로드 완료: ${levels.length}개 level`; renderSelection();}
 async function loadDefaultResult(){try{const r=await fetch($('resultPath').value); if(!r.ok) throw new Error(`HTTP ${r.status}`); importPyTorchResult(await r.json());}catch(e){$('loadStatus').textContent=`기본 결과 로드 실패: ${e.message}. 파일 선택으로 JSON을 불러오세요.`;}}
 function loadFileResult(ev){const f=ev.target.files?.[0]; if(!f)return; const reader=new FileReader(); reader.onload=()=>{try{importPyTorchResult(JSON.parse(reader.result));}catch(e){$('loadStatus').textContent=`JSON 파싱 실패: ${e.message}`;}}; reader.readAsText(f);}
 function selectedLevel(){return getLevels()[+$('levelSelect').value||0];}
 function splitBlock(level,split){if(!level)return null; if(split==='representative')return level.representative||null; return level[split]||null;}
 function summaryFromSplit(block,policy){if(!block)return null; if(block[policy])return normalizeSummary(block[policy]); return normalizeSummary(block);}
 function representativeFor(level,policy){if(!level)return null; if(level.representative?.[policy])return level.representative[policy]; if(level.representative?.mappo)return level.representative.mappo; return null;}
-function renderSelection(){const level=selectedLevel(); if(!level)return; currentLevel=level; const split=$('splitSelect').value, policy=$('policySelect').value, block=splitBlock(level,split); renderCompare(level,split); let shown=summaryFromSplit(block,policy); let rep=representativeFor(level,policy); currentPolicyResult=(split==='representative'&&shown?.events)?shown:(rep||shown||{}); renderMetrics(shown||currentPolicyResult||{}); renderSchedule(currentPolicyResult||{}); setupReplay(currentPolicyResult||{}); drawReplayFrame(currentPolicyResult||{},replayTime); drawGanttChart(currentPolicyResult||{});}
-function renderMetrics(s){const total=s.total||currentLevel?.level?.num_lifts||0, done=s.done??Math.round((s.completeRate||0)/100*Math.max(1,total)); $('mComplete').textContent=s.completeRate?`${fmt(s.completeRate,1)}%`:`${done}/${total||'-'}`; $('mMakespan').textContent=fmt(s.makespan,1); $('mInterference').textContent=`S ${fmt(s.soft??s.softInter??0,1)} / EH ${fmt(s.hardExecuted??0,1)} / M ${fmt(s.hardMask??s.hardInter??0,1)}`; if($('mRestricted'))$('mRestricted').textContent=`M ${fmt(s.restrictedMask??0,1)} / E ${fmt(s.restrictedExecuted??0,1)} / D ${fmt(s.restrictedDetourDistance??0,1)}`; $('mEff').textContent=`${fmt(s.travel??s.travelTotal,1)} / ${fmt(s.setup??s.setupTotal,1)} / ${fmt(s.move??s.moveTotal,1)}`; if($('scorePanel'))$('scorePanel').style.display='none'; if($('scoreStatus'))$('scoreStatus').textContent='결과가 갱신되었습니다. 채점 버튼을 다시 누르세요.';}
+function renderSelection(){const level=selectedLevel(); if(!level)return; currentLevel=level; const split=$('splitSelect').value, policy=$('policySelect').value, block=splitBlock(level,split); renderCompare(level,split); let shown=summaryFromSplit(block,policy); let rep=representativeFor(level,policy); currentPolicyResult=(split==='representative'&&shown?.events)?shown:(rep||shown||{}); const resW=+(currentPolicyResult?.siteWidth ?? level?.config?.site_width); if(Number.isFinite(resW) && resW>0) setSiteSize(resW); renderMetrics(shown||currentPolicyResult||{}); renderSchedule(currentPolicyResult||{}); setupReplay(currentPolicyResult||{}); drawReplayFrame(currentPolicyResult||{},replayTime); drawGanttChart(currentPolicyResult||{});}
+function renderMetrics(s){const total=s.total||currentLevel?.level?.num_lifts||0, done=s.done??Math.round((s.completeRate||0)/100*Math.max(1,total)); $('mComplete').textContent=s.completeRate?`${fmt(s.completeRate,1)}%`:`${done}/${total||'-'}`; $('mMakespan').textContent=fmt(s.makespan,1); $('mInterference').textContent=`S ${fmt(s.soft??s.softInter??0,1)} / EH ${fmt(s.hardExecuted??0,1)} / M ${fmt(s.hardMask??s.hardInter??0,1)}`; if($('mRestricted'))$('mRestricted').textContent=`M ${fmt(s.restrictedMask??0,1)} / E ${fmt(s.restrictedExecuted??0,1)} / D ${fmt(s.restrictedDetourDistance??0,1)}`; $('mEff').textContent=`${fmt(s.travel??s.travelTotal,1)} / ${fmt(s.setup??s.setupTotal,1)} / ${fmt(s.teardown??s.teardownTotal,1)} / ${fmt(s.move??s.moveTotal,1)}`; if($('scorePanel'))$('scorePanel').style.display='none'; if($('scoreStatus'))$('scoreStatus').textContent='결과가 갱신되었습니다. 채점 버튼을 다시 누르세요.';}
 
 const SCORE_CATEGORY_LABEL={completion:'완료율',makespan:'Makespan 효율',softInterference:'Soft 간섭',jobBalance:'양중 개수 균형',timeBalance:'작업 시간 균형'};
 function _scoreColor(score){const s=+score||0; if(s>=85)return '#22c55e'; if(s>=70)return '#84cc16'; if(s>=55)return '#eab308'; if(s>=40)return '#f97316'; return '#ef4444';}
-function renderScorePanel(score){const panel=$('scorePanel'); if(!panel||!score) return; $('sTotal').textContent=fmt(score.totalScore,1); $('sTotal').style.color=_scoreColor(score.totalScore); $('sGrade').textContent=score.grade||'-'; $('sGrade').style.color=_scoreColor(score.totalScore); $('sCounts').textContent=`${score.counts?.numCranes ?? '-'} / ${score.counts?.numLifts ?? '-'}`; const tbody=$('scoreRows'); if(tbody){const order=['completion','makespan','softInterference','jobBalance','timeBalance']; const rows=order.filter(k=>score.categories?.[k]).map(k=>{const c=score.categories[k]; return `<tr><td>${SCORE_CATEGORY_LABEL[k]||k}</td><td>${fmt(c.weight,0)}</td><td style="color:${_scoreColor(c.score)};font-weight:600">${fmt(c.score,1)}</td><td>${fmt(c.weighted,1)}</td><td style="color:#94a3b8;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;white-space:normal;word-break:break-word">${c.detail||''}</td></tr>`;}); tbody.innerHTML=rows.join('');} panel.style.display='';}
+function renderScorePanel(score){const panel=$('scorePanel'); if(!panel||!score) return; $('sTotal').textContent=fmt(score.totalScore,1); $('sTotal').style.color=_scoreColor(score.totalScore); $('sGrade').textContent=score.grade||'-'; $('sGrade').style.color=_scoreColor(score.totalScore); $('sCounts').textContent=`${score.counts?.numCranes ?? '-'} / ${score.counts?.numLifts ?? '-'}`; const tbody=$('scoreRows'); if(tbody){const order=['completion','makespan','softInterference','jobBalance','timeBalance']; const rows=order.filter(k=>score.categories?.[k]).map(k=>{const c=score.categories[k]; return `<tr><td>${_escHtml(SCORE_CATEGORY_LABEL[k]||k)}</td><td>${fmt(c.weight,0)}</td><td style="color:${_scoreColor(c.score)};font-weight:600">${fmt(c.score,1)}</td><td>${fmt(c.weighted,1)}</td><td style="color:#94a3b8;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;white-space:normal;word-break:break-word">${_escHtml(c.detail||'')}</td></tr>`;}); tbody.innerHTML=rows.join('');} panel.style.display='';}
 async function runScoreCurrent(){const result=currentPolicyResult; if(!result||!Array.isArray(result.events)||!result.events.length){$('scoreStatus').textContent='채점할 스케줄이 없습니다. AI 양중계획을 생성하거나 결과를 불러오세요.'; return;} $('scoreStatus').textContent='채점 중...'; try{const r=await fetch('/api/score-schedule',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({result})}); const data=await r.json(); if(!data.ok)throw new Error(data.message||'scoring failed'); renderScorePanel(data.score); $('scoreStatus').textContent=`채점 완료 — 종합 ${fmt(data.score.totalScore,1)}점 (${data.score.grade})`;}catch(e){$('scoreStatus').textContent=`채점 실패: ${e.message}`;}}
-function renderCompare(level,split){const block=splitBlock(level,split==='representative'?'unseen':split)||{}; const keys=['mappo','nearest','radiusPriority','random'].filter(k=>block[k]); $('compareRows').innerHTML=keys.length?keys.map(k=>{const s=block[k];return `<tr><td>${policyLabel(k)}</td><td>${fmt(s.completeRate,1)}%</td><td>${fmt(s.makespan,2)}</td><td>${fmt(s.soft??s.softInter??0,2)}</td><td>${fmt(s.hardExecuted??0,2)}</td><td>${fmt(s.hardMask??s.hardInter??0,2)}</td><td>${fmt(s.restrictedMask??0,2)}</td><td>${fmt(s.travel??s.travelTotal,2)}</td><td>${fmt(s.setup??s.setupTotal,2)}</td><td>${fmt(s.move??s.moveTotal,2)}</td></tr>`}).join(''):'<tr><td colspan="10" class="note">비교 summary가 없습니다.</td></tr>';}
-function renderSchedule(r){const cs=r.cranes||[]; if(cs.length&&cs.some(c=>c.schedule)){ $('scheduleText').textContent=cs.map(c=>`${c.id}\n  ${((c.schedule||[]).join('\n  '))||'(schedule text 없음)'}`).join('\n\n'); return;} const ev=r.events||[]; if(ev.length){const by={}; ev.slice().sort((a,b)=>a.start-b.start).forEach(e=>{(by[e.craneId] ||= []).push(`${e.liftId} ${fmt(e.start,1)}~${fmt(e.finish,1)}분 · travel ${fmt(e.travel,1)} setup ${fmt(e.setup,1)}${e.softConflict?' · Soft '+e.softConflict:''}${e.hardMask?' · HardMask '+e.hardMask:''}${e.restrictedMask?' · RestrictedMask '+e.restrictedMask:''}`);}); $('scheduleText').textContent=Object.keys(by).sort().map(k=>`${k}\n  ${by[k].join('\n  ')}`).join('\n\n'); return;} $('scheduleText').textContent='대표 schedule events가 없습니다. summary만 표시 중입니다.';}
+function renderCompare(level,split){const block=splitBlock(level,split==='representative'?'unseen':split)||{}; const keys=['mappo','nearest','radiusPriority','random'].filter(k=>block[k]); $('compareRows').innerHTML=keys.length?keys.map(k=>{const s=block[k];return `<tr><td>${policyLabel(k)}</td><td>${fmt(s.completeRate,1)}%</td><td>${fmt(s.makespan,2)}</td><td>${fmt(s.soft??s.softInter??0,2)}</td><td>${fmt(s.hardExecuted??0,2)}</td><td>${fmt(s.hardMask??s.hardInter??0,2)}</td><td>${fmt(s.restrictedMask??0,2)}</td><td>${fmt(s.travel??s.travelTotal,2)}</td><td>${fmt(s.setup??s.setupTotal,2)}</td><td>${fmt(s.teardown??s.teardownTotal,2)}</td><td>${fmt(s.move??s.moveTotal,2)}</td></tr>`}).join(''):'<tr><td colspan="11" class="note">비교 summary가 없습니다.</td></tr>';}
+function eventTeardownTotal(e){return (+e.teardown||0)+(+e.finalTeardown||0);}
+function eventLiftDoneTime(e){return e.liftFinish??e.finish??0;}
+function renderSchedule(r){const cs=r.cranes||[]; if(cs.length&&cs.some(c=>c.schedule)){ $('scheduleText').textContent=cs.map(c=>`${c.id}\n  ${((c.schedule||[]).join('\n  '))||'(schedule text 없음)'}`).join('\n\n'); return;} const ev=r.events||[]; if(ev.length){const by={}; ev.slice().sort((a,b)=>a.start-b.start).forEach(e=>{const load=e.loadWeightT!=null?` · ${fmt(e.loadWeightT,1)}t@R≤${fmt(e.ratedMaxRadius,1)}`:''; (by[e.craneId] ||= []).push(`${e.liftId} ${fmt(e.start,1)}~${fmt(e.finish,1)}분${load} · teardown ${fmt(eventTeardownTotal(e),1)} travel ${fmt(e.travel,1)} setup ${fmt(e.setup,1)} lift ${fmt(e.duration,1)}${e.finalTeardown?' · final teardown '+fmt(e.finalTeardown,1):''}${e.softConflict?' · Soft '+e.softConflict:''}${e.hardMask?' · HardMask '+e.hardMask:''}${e.restrictedMask?' · RestrictedMask '+e.restrictedMask:''}`);}); $('scheduleText').textContent=Object.keys(by).sort().map(k=>`${k}\n  ${by[k].join('\n  ')}`).join('\n\n'); return;} $('scheduleText').textContent='대표 schedule events가 없습니다. summary만 표시 중입니다.';}
 function eventCraneIds(r){return [...new Set((r.events||[]).map(e=>e.craneId))].sort();}
 function craneColor(i){return ['#38bdf8','#f87171','#34d399','#fbbf24','#a78bfa','#fb7185'][i%6];}
 // Per-canvas view transform (uniform square scaling + pan in world units, origin at site center).
@@ -561,6 +971,7 @@ function _redrawSiteCanvas(cv){
   if(cv.id==='planCanvas') drawPlanEditor();
   else if(cv.id==='replayCanvas'){_invalidateReplayBg(); drawReplayFrame(currentPolicyResult||{},replayTime);}
   else if(cv.id==='arLayoutPreview') drawAutoRewardLayoutPreview();
+  else if(cv.id==='gameCanvas') drawGameCanvas();
 }
 function resetSiteView(id){const cv=$(id); if(!cv)return; cv._view={scale:1,panX:0,panY:0}; _redrawSiteCanvas(cv);}
 function installSiteCanvasNav(cv){
@@ -624,12 +1035,40 @@ function toggleReplay(){
   };
   replayTimer=requestAnimationFrame(step);
 }
-function updateReplayInfo(r){const active=(r.events||[]).filter(e=>replayTime>=e.start&&replayTime<e.finish).map(e=>`${e.craneId}->${e.liftId}${(e.softConflict||e.interferenceLevel==='soft')?' ⚠S':''}`); $('replayInfo').textContent=`현재 ${Math.round(replayTime)} / ${Math.ceil(r.makespan||0)}분 · 진행 중: ${active.join(', ')||'없음'}`;}
-function eventPos(e,t){const path=(e.movePath&&e.movePath.length?e.movePath:[{x:e.fromX??e.radiusCenterX??0,y:e.fromY??e.radiusCenterY??0},{x:e.toX??e.radiusCenterX??0,y:e.toY??e.radiusCenterY??0}]); if(t<e.start)return {x:path[0].x,y:path[0].y,active:false}; if(t>=e.finish)return {x:path[path.length-1].x,y:path[path.length-1].y,active:false}; const travel=e.travel||0, moveEnd=e.start+travel; if(travel>0&&t<moveEnd){const total=path.slice(1).reduce((s,p,i)=>s+Math.hypot(p.x-path[i].x,p.y-path[i].y),0)||1; let remain=((t-e.start)/Math.max(.001,travel))*total; for(let i=1;i<path.length;i++){const a=path[i-1],b=path[i],seg=Math.hypot(b.x-a.x,b.y-a.y); if(remain<=seg){const u=remain/Math.max(.001,seg); return {x:a.x+(b.x-a.x)*u,y:a.y+(b.y-a.y)*u,active:true};} remain-=seg;} return {x:path[path.length-1].x,y:path[path.length-1].y,active:true};} return {x:e.toX??e.radiusCenterX??0,y:e.toY??e.radiusCenterY??0,active:true};}
+// 대칭 soft 페어 인덱스 집합. env는 후행 결정된 한쪽만 softConflict>0으로 카운트하므로
+// 시각화 단계에서 같은 페어의 반대편도 핑크로 표시할 수 있도록 양쪽 이벤트 인덱스를 모은다.
+// env의 risk_counts와 동일한 판정 기준을 사용한다: hoist 시간 겹침 + 셋업 중심 거리가
+// hard_lim 이상이면서 soft_lim 미만일 때.
+function softInterferenceSet(events){
+  const set=new Set();
+  const n=(events||[]).length;
+  for(let i=0;i<n;i++){
+    const a=events[i];
+    const aS=+(a.liftStart ?? a.start ?? 0), aF=+(a.liftFinish ?? a.finish ?? 0);
+    const aR=+(a.actualLiftRadius ?? 0);
+    const aCR=+(a.craneRadius ?? a.dangerRadius ?? 18);
+    const aX=+(a.radiusCenterX ?? a.toX ?? 0), aY=+(a.radiusCenterY ?? a.toY ?? 0);
+    for(let j=i+1;j<n;j++){
+      const b=events[j];
+      const bS=+(b.liftStart ?? b.start ?? 0), bF=+(b.liftFinish ?? b.finish ?? 0);
+      if(!(aS<bF && bS<aF))continue;
+      const bX=+(b.radiusCenterX ?? b.toX ?? 0), bY=+(b.radiusCenterY ?? b.toY ?? 0);
+      const cd=Math.hypot(aX-bX,aY-bY);
+      const hardLim=aR+(+(b.actualLiftRadius ?? 0));
+      const softLim=aCR+(+(b.craneRadius ?? b.dangerRadius ?? 18));
+      if(cd<hardLim-1e-9)continue;
+      if(cd<softLim-1e-9){set.add(i); set.add(j);}
+    }
+  }
+  return set;
+}
+function updateReplayInfo(r){const events=r.events||[]; const softSet=softInterferenceSet(events); const active=events.map((e,i)=>({e,i})).filter(({e})=>replayTime>=e.start&&replayTime<e.finish).map(({e,i})=>`${e.craneId}->${e.liftId}${(softSet.has(i)||e.softConflict||e.interferenceLevel==='soft')?' ⚠S':''}`); $('replayInfo').textContent=`현재 ${Math.round(replayTime)} / ${Math.ceil(r.makespan||0)}분 · 진행 중: ${active.join(', ')||'없음'}`;}
+function eventPos(e,t){const path=(e.movePath&&e.movePath.length?e.movePath:[{x:e.fromX??e.radiusCenterX??0,y:e.fromY??e.radiusCenterY??0},{x:e.toX??e.radiusCenterX??0,y:e.toY??e.radiusCenterY??0}]); if(t<e.start)return {x:path[0].x,y:path[0].y,active:false}; if(t>=e.finish)return {x:path[path.length-1].x,y:path[path.length-1].y,active:false}; const travel=e.travel||0, moveStart=e.travelStart??e.start, moveEnd=e.travelFinish??(moveStart+travel); if(travel>0&&t>=moveStart&&t<moveEnd){const total=path.slice(1).reduce((s,p,i)=>s+Math.hypot(p.x-path[i].x,p.y-path[i].y),0)||1; let remain=((t-moveStart)/Math.max(.001,travel))*total; for(let i=1;i<path.length;i++){const a=path[i-1],b=path[i],seg=Math.hypot(b.x-a.x,b.y-a.y); if(remain<=seg){const u=remain/Math.max(.001,seg); return {x:a.x+(b.x-a.x)*u,y:a.y+(b.y-a.y)*u,active:true};} remain-=seg;} return {x:path[path.length-1].x,y:path[path.length-1].y,active:true};} return t<moveEnd?{x:path[0].x,y:path[0].y,active:true}:{x:e.toX??e.radiusCenterX??0,y:e.toY??e.radiusCenterY??0,active:true};}
 function drawCircle(ctx,cv,x,y,r,color,dashed=false,alpha=.65){ctx.save();ctx.globalAlpha=alpha;ctx.strokeStyle=color;ctx.lineWidth=2;if(dashed)ctx.setLineDash([7,5]);ctx.beginPath();ctx.arc(sx(x,cv),sy(y,cv),r*_unitPx(cv),0,Math.PI*2);ctx.stroke();ctx.restore();}
+function drawLiftRatedRadiusZones(ctx,cv,lifts,curve=null){if(!Array.isArray(curve)||!curve.length)return; (lifts||[]).forEach(l=>{const fallback=+($('planCraneRadius')?.value)||18; const r=+(l.ratedMaxRadius ?? ratedMaxRadiusForWeight(liftWeight(l),curve,fallback)); if(!Number.isFinite(r)||r<=0)return; ctx.save();ctx.globalAlpha=.35;ctx.strokeStyle='#22d3ee';ctx.setLineDash([6,4]);ctx.lineWidth=1.4;ctx.beginPath();ctx.arc(sx(l.x,cv),sy(l.y,cv),r*_unitPx(cv),0,Math.PI*2);ctx.stroke();ctx.restore();});}
 function drawRestrictedZones(ctx,cv,zones){(zones||[]).forEach(z=>{const x=Math.min(+z.x1,+z.x2), y=Math.min(+z.y1,+z.y2), w=Math.abs(+z.x2-+z.x1), h=Math.abs(+z.y2-+z.y1); const u=_unitPx(cv); const px=sx(x,cv), py=sy(y,cv), pw=w*u, ph=h*u; ctx.save();ctx.fillStyle='rgba(239,68,68,.24)';ctx.strokeStyle='#ef4444';ctx.lineWidth=2;ctx.fillRect(px,py,pw,ph);ctx.strokeRect(px,py,pw,ph);ctx.save();ctx.beginPath();ctx.rect(px,py,pw,ph);ctx.clip();ctx.strokeStyle='rgba(248,113,113,.55)';for(let i=-h;i<w+h;i+=6){ctx.beginPath();ctx.moveTo(sx(x+i,cv),sy(y,cv));ctx.lineTo(sx(x+i+h,cv),sy(y+h,cv));ctx.stroke();}ctx.restore();ctx.fillStyle='#fecaca';ctx.fillText(z.id||'RZ',px+6,py+16);ctx.restore();});}
-function drawReplayFrame(r,t){const cv=$('replayCanvas'),ctx=cv.getContext('2d'); ctx.drawImage(_renderReplayBackground(r||{}),0,0); const _layoutLifts=r.layout?.lifts||[]; const _liftState={}; (r.events||[]).forEach(e=>{ if(t>=e.finish)_liftState[e.liftId]='done'; else if(t>=e.start)_liftState[e.liftId]='ongoing'; }); _layoutLifts.forEach(l=>{ if(_liftState[l.id])return; ctx.save();ctx.globalAlpha=.45;ctx.fillStyle='#f59e0b';ctx.beginPath();ctx.arc(sx(l.x,cv),sy(l.y,cv),5,0,Math.PI*2);ctx.fill();ctx.fillStyle='#e5e7eb';ctx.fillText(l.id,sx(l.x,cv)+7,sy(l.y,cv)-7);ctx.restore(); });
- const events=r.events||[], craneIds=eventCraneIds(r); const active=new Set(); events.forEach(e=>{const ci=Math.max(0,craneIds.indexOf(e.craneId)), color=craneColor(ci); const path=e.movePath||[]; if(path.length>1 && t>=e.start){ctx.save();ctx.strokeStyle=color;ctx.globalAlpha=.55;ctx.setLineDash([4,4]);ctx.beginPath();ctx.moveTo(sx(path[0].x,cv),sy(path[0].y,cv));for(let pi=1;pi<path.length;pi++)ctx.lineTo(sx(path[pi].x,cv),sy(path[pi].y,cv));ctx.stroke();ctx.restore();} const done=t>=e.finish, ongoing=t>=e.start&&t<e.finish; if(done||ongoing){ctx.fillStyle=color;ctx.globalAlpha=done?.55:1;ctx.beginPath();ctx.arc(sx(e.liftX??0,cv),sy(e.liftY??0,cv),ongoing?7:5,0,Math.PI*2);ctx.fill();ctx.globalAlpha=1;ctx.fillText(e.liftId||'',sx(e.liftX??0,cv)+7,sy(e.liftY??0,cv)-7);} if(ongoing){active.add(e.craneId); const cx=e.radiusCenterX??e.toX??0, cy=e.radiusCenterY??e.toY??0, actual=e.actualLiftRadius??0, cr=e.craneRadius??e.dangerRadius??currentLevel?.config?.crane_radius??18; drawCircle(ctx,cv,cx,cy,cr,color,true,.75); drawCircle(ctx,cv,cx,cy,actual,'#e5e7eb',false,.85); ctx.strokeStyle=color;ctx.beginPath();ctx.moveTo(sx(cx,cv),sy(cy,cv));ctx.lineTo(sx(e.liftX??cx,cv),sy(e.liftY??cy,cv));ctx.stroke();}});
+function drawReplayFrame(r,t){const cv=$('replayCanvas'),ctx=cv.getContext('2d'); ctx.drawImage(_renderReplayBackground(r||{}),0,0); const _layoutLifts=resultLifts(r); const _liftState={}; (r.events||[]).forEach(e=>{ if(t>=eventLiftDoneTime(e))_liftState[e.liftId]='done'; else if(t>=(e.liftStart??e.start))_liftState[e.liftId]='ongoing'; }); _layoutLifts.forEach(l=>{ if(_liftState[l.id])return; ctx.save();ctx.globalAlpha=.45;ctx.fillStyle='#f59e0b';ctx.beginPath();ctx.arc(sx(l.x,cv),sy(l.y,cv),5,0,Math.PI*2);ctx.fill();ctx.fillStyle='#e5e7eb';ctx.fillText(l.id,sx(l.x,cv)+7,sy(l.y,cv)-7);ctx.restore(); });
+ const events=r.events||[], craneIds=eventCraneIds(r); const active=new Set(); events.forEach(e=>{const ci=Math.max(0,craneIds.indexOf(e.craneId)), color=craneColor(ci); const path=e.movePath||[]; if(path.length>1 && t>=e.start){ctx.save();ctx.strokeStyle=color;ctx.globalAlpha=.55;ctx.setLineDash([4,4]);ctx.beginPath();ctx.moveTo(sx(path[0].x,cv),sy(path[0].y,cv));for(let pi=1;pi<path.length;pi++)ctx.lineTo(sx(path[pi].x,cv),sy(path[pi].y,cv));ctx.stroke();ctx.restore();} const liftDone=eventLiftDoneTime(e), done=t>=liftDone, hoisting=t>=(e.liftStart??e.start)&&t<liftDone; if(done||hoisting){ctx.fillStyle=color;ctx.globalAlpha=done?.55:1;ctx.beginPath();ctx.arc(sx(e.liftX??0,cv),sy(e.liftY??0,cv),hoisting?7:5,0,Math.PI*2);ctx.fill();ctx.globalAlpha=1;ctx.fillText(e.liftId||'',sx(e.liftX??0,cv)+7,sy(e.liftY??0,cv)-7);} if(hoisting){active.add(e.craneId); const cx=e.radiusCenterX??e.toX??0, cy=e.radiusCenterY??e.toY??0, actual=e.actualLiftRadius??0, cr=e.craneRadius??e.dangerRadius??currentLevel?.config?.crane_radius??18; drawCircle(ctx,cv,cx,cy,cr,color,true,.75); drawCircle(ctx,cv,cx,cy,actual,'#e5e7eb',false,.85); ctx.strokeStyle=color;ctx.beginPath();ctx.moveTo(sx(cx,cv),sy(cy,cv));ctx.lineTo(sx(e.liftX??cx,cv),sy(e.liftY??cy,cv));ctx.stroke();}});
  const _layoutCranes=r.layout?.cranes||[]; const _allCraneIds=_layoutCranes.length?_layoutCranes.map(c=>c.id):craneIds; _allCraneIds.forEach((id,i)=>{const evs=events.filter(e=>e.craneId===id).sort((a,b)=>a.start-b.start); let pos; if(evs.length){ pos=eventPos(evs[0],t); for(const e of evs){if(t>=e.start)pos=eventPos(e,t); if(t<e.start)break;} } else { const lc=_layoutCranes.find(c=>c.id===id); pos=lc?{x:+lc.x,y:+lc.y}:{x:8+i*10,y:8}; } const color=craneColor(i); ctx.fillStyle=color;ctx.beginPath();ctx.arc(sx(pos.x,cv),sy(pos.y,cv),9,0,Math.PI*2);ctx.fill();ctx.fillStyle='#e5e7eb';ctx.fillText(id,sx(pos.x,cv)+10,sy(pos.y,cv)+4);});
  ctx.fillStyle='#cbd5e1';ctx.fillText('Soft=craneRadius overlap / Hard=actualLiftRadius overlap',12,cv.height-14);}
 
@@ -654,46 +1093,94 @@ function drawGanttChart(r){
   craneIds.forEach((id,i)=>{const y=padT+i*rowH; ctx.strokeStyle='#1e293b';ctx.beginPath();ctx.moveTo(padL,y);ctx.lineTo(cv.width-padR,y);ctx.stroke(); ctx.fillStyle=craneColor(i); ctx.fillText(id,12,y+rowH/2+4);});
   ctx.strokeStyle='#1e293b'; ctx.beginPath();ctx.moveTo(padL,padT+craneIds.length*rowH);ctx.lineTo(cv.width-padR,padT+craneIds.length*rowH);ctx.stroke();
   // bars
-  events.forEach(e=>{const i=craneIds.indexOf(e.craneId); if(i<0)return;
+  const softSet=softInterferenceSet(events);
+  events.forEach((e,evIdx)=>{const i=craneIds.indexOf(e.craneId); if(i<0)return;
     const y=padT+i*rowH+(rowH-barH)/2, color=craneColor(i);
-    const s=e.start||0, tr=s+(e.travel||0), su=tr+(e.setup||0), fi=e.finish||su;
-    if(tr>s){ctx.globalAlpha=.85;ctx.fillStyle='#64748b';ctx.fillRect(tx(s),y,Math.max(1,tx(tr)-tx(s)),barH);}
+    const isSoft=softSet.has(evIdx)||!!e.softConflict;
+    const s=e.start||0, td=e.teardownFinish??(s+(e.teardown||0)), tr=e.travelFinish??(td+(e.travel||0)), su=e.setupFinish??(tr+(e.setup||0)), liftEnd=eventLiftDoneTime(e), ft=e.finalTeardownFinish??(liftEnd+(e.finalTeardown||0)), fi=e.finish||ft;
+    if(td>s){ctx.globalAlpha=.85;ctx.fillStyle='#a78bfa';ctx.fillRect(tx(s),y,Math.max(1,tx(td)-tx(s)),barH);}
+    if(tr>td){ctx.globalAlpha=.85;ctx.fillStyle='#64748b';ctx.fillRect(tx(td),y,Math.max(1,tx(tr)-tx(td)),barH);}
     if(su>tr){ctx.globalAlpha=.9;ctx.fillStyle='#f59e0b';ctx.fillRect(tx(tr),y,Math.max(1,tx(su)-tx(tr)),barH);}
-    if(fi>su){ctx.globalAlpha=1.0;ctx.fillStyle=e.softConflict?'#fb7185':color;ctx.fillRect(tx(su),y,Math.max(1,tx(fi)-tx(su)),barH);}
+    if(liftEnd>su){ctx.globalAlpha=1.0;ctx.fillStyle=color;ctx.fillRect(tx(su),y,Math.max(1,tx(liftEnd)-tx(su)),barH);}
+    if(ft>liftEnd){ctx.globalAlpha=.85;ctx.fillStyle='#a78bfa';ctx.fillRect(tx(liftEnd),y,Math.max(1,tx(ft)-tx(liftEnd)),barH);}
     ctx.globalAlpha=1.0; ctx.strokeStyle='#0b1220';ctx.lineWidth=1;ctx.strokeRect(tx(s),y,Math.max(1,tx(fi)-tx(s)),barH);
     const w=tx(fi)-tx(s);
     if(w>34){ctx.fillStyle='#0b1220';ctx.fillText(e.liftId||'',tx(s)+4,y+barH/2+4);}
-    if(e.softConflict){ctx.fillStyle='#f59e0b';ctx.beginPath();ctx.arc(tx(s)+3,y-3,3,0,Math.PI*2);ctx.fill();}
-    if(e.hardMask){ctx.fillStyle='#ef4444';ctx.beginPath();ctx.arc(tx(s)+10,y-3,3,0,Math.PI*2);ctx.fill();}
-    if(e.restrictedMask){ctx.fillStyle='#a78bfa';ctx.beginPath();ctx.arc(tx(s)+17,y-3,3,0,Math.PI*2);ctx.fill();}
+    if(isSoft){ctx.fillStyle='#ef4444';ctx.beginPath();ctx.arc(tx(s)+3,y-3,3,0,Math.PI*2);ctx.fill();}
   });
   // now cursor
   if(Number.isFinite(replayTime)&&replayTime>0){const xNow=tx(Math.min(replayTime,makespan)); ctx.save();ctx.strokeStyle='#22d3ee';ctx.lineWidth=2;ctx.setLineDash([4,4]);ctx.beginPath();ctx.moveTo(xNow,padT);ctx.lineTo(xNow,cv.height-padB);ctx.stroke();ctx.restore();}
-  // header + soft interference count
+  // header + soft interference count.
+  // softCount: env가 보상에 쓰는 페어 수 (env의 후행 결정 한쪽만 +1로 누적한 합계).
+  // softLiftIds / softCraneIds: 핑크 표시된 이벤트가 차지한 distinct 양중·크레인 집합.
+  // 같은 크레인이 여러 양중에서 soft 페어에 참여하면 양중은 여러 번 세어지지만 크레인은 1대.
   const softCount=events.reduce((s,e)=>s+(e.softConflict||0),0);
-  const softBars=events.filter(e=>e.softConflict).length;
+  const softLiftIds=new Set(), softCraneIds=new Set();
+  events.forEach((e,i)=>{ if(softSet.has(i)||e.softConflict){ if(e.liftId!=null)softLiftIds.add(e.liftId); if(e.craneId!=null)softCraneIds.add(e.craneId); } });
   const headLeft=`Makespan ${fmt(makespan,1)}분 · 양중 ${events.length}건 · 크레인 ${craneIds.length}대`;
   ctx.fillStyle='#cbd5e1'; ctx.fillText(headLeft,padL,padT-10);
-  if(softCount){ const wL=ctx.measureText(headLeft).width; ctx.fillStyle='#fb7185'; ctx.fillText(`⚠ Soft 간섭 ${softCount}건 (${softBars}개 양중)`,padL+wL+14,padT-10); }
+  if(softCount){ const wL=ctx.measureText(headLeft).width; ctx.fillStyle='#fb7185'; ctx.fillText(`⚠ Soft 간섭 ${softCount}건 · 양중물 ${softLiftIds.size}개 · 크레인 ${softCraneIds.size}대`,padL+wL+14,padT-10); }
   const lx=cv.width-430,ly=padT-14;
   ctx.fillStyle='#64748b';ctx.fillRect(lx,ly,14,10); ctx.fillStyle='#cbd5e1';ctx.fillText('travel',lx+18,ly+9);
   ctx.fillStyle='#f59e0b';ctx.fillRect(lx+70,ly,14,10); ctx.fillStyle='#cbd5e1';ctx.fillText('setup',lx+88,ly+9);
   ctx.fillStyle=craneColor(0);ctx.fillRect(lx+140,ly,14,10); ctx.fillStyle='#cbd5e1';ctx.fillText('hoist',lx+158,ly+9);
-  ctx.fillStyle='#fb7185';ctx.fillRect(lx+202,ly,14,10); ctx.fillStyle='#cbd5e1';ctx.fillText('soft 간섭',lx+220,ly+9);
+  ctx.fillStyle='#ef4444';ctx.beginPath();ctx.arc(lx+209,ly+5,4,0,Math.PI*2);ctx.fill();ctx.fillStyle='#cbd5e1';ctx.fillText('soft 간섭',lx+220,ly+9);
 }
 
-function showTab(name){document.querySelectorAll('[data-tab]').forEach(el=>el.classList.toggle('active',el.dataset.tab===name)); document.querySelectorAll('.tab-btn').forEach(b=>b.classList.remove('active')); const btn=$('tabBtn-'+name); if(btn)btn.classList.add('active'); if(name==='plan')drawPlanEditor(); if(name==='autoReward')syncAutoRewardLayoutInfo();}
+function showTab(name){document.querySelectorAll('[data-tab]').forEach(el=>el.classList.toggle('active',el.dataset.tab===name)); document.querySelectorAll('.tab-btn').forEach(b=>b.classList.remove('active')); const btn=$('tabBtn-'+name); if(btn)btn.classList.add('active'); if(name==='plan'){refreshPlanLiftWeightTable(); drawPlanEditor(); refreshPlanCapacityCurvePreview();} if(name==='autoReward')syncAutoRewardLayoutInfo(); if(name==='game'){loadGameScenarios(); if(gameState) renderGame();}}
 let planCranes=[], planLifts=[], planRestrictedZones=[], planDrag=null;
-function clamp(v){return Math.max(0,Math.min(100,v));}
+function clamp(v){return Math.max(0,Math.min(W,v));}
 function _nextPlanId(list, prefix){let max=0; const re=new RegExp(`^${prefix}(\\d+)$`); list.forEach(o=>{const m=re.exec(o.id||''); if(m) max=Math.max(max, +m[1]);}); return `${prefix}${max+1}`;}
-function _refreshPlanUI(){syncPlanText(); refreshPlanDeleteSelect(); drawPlanEditor();}
-function initPlanLayout(){planCranes=[{id:'C1',x:15,y:20},{id:'C2',x:75,y:25},{id:'C3',x:45,y:80}]; planLifts=Array.from({length:12},(_,i)=>({id:'L'+(i+1),x:15+(i%4)*20,y:42+Math.floor(i/4)*16})); planRestrictedZones=[{id:'RZ1',type:'rect',x1:40,y1:40,x2:60,y2:60}]; _refreshPlanUI(); $('planStatus').textContent='기본 현장 배치와 제한구역을 생성했습니다.';}
-function syncPlanText(){if(!$('planLayoutText'))return; $('planLayoutText').value=[...planCranes.map(c=>`crane,${c.id},${fmt(c.x,2)},${fmt(c.y,2)}`),...planLifts.map(l=>`lift,${l.id},${fmt(l.x,2)},${fmt(l.y,2)}`),...planRestrictedZones.map(z=>`restricted,${z.id},${fmt(z.x1,2)},${fmt(z.y1,2)},${fmt(z.x2,2)},${fmt(z.y2,2)}`)].join('\n');}
-function applyPlanText(){const lines=$('planLayoutText').value.split(/\n+/), cs=[], ls=[], zs=[]; for(const line of lines){const p=line.split(',').map(x=>x.trim()); if(p.length<4)continue; const kind=p[0].toLowerCase(); if(kind==='crane')cs.push({id:p[1],x:clamp(+p[2]),y:clamp(+p[3])}); if(kind==='lift')ls.push({id:p[1],x:clamp(+p[2]),y:clamp(+p[3])}); if(['restricted','zone','rz'].includes(kind)&&p.length>=6)zs.push({id:p[1],type:'rect',x1:clamp(+p[2]),y1:clamp(+p[3]),x2:clamp(+p[4]),y2:clamp(+p[5])});} if(cs.length)planCranes=cs; if(ls.length)planLifts=ls; planRestrictedZones=zs; _refreshPlanUI();}
+function _refreshPlanUI(){syncPlanText(); refreshPlanDeleteSelect(); refreshPlanLiftWeightTable(); drawPlanEditor();}
+function initPlanLayout(){const fx=W/100, fy=H/100; const [wMin,wMax]=liftWeightRange(); planCranes=[{id:'C1',x:15*fx,y:20*fy},{id:'C2',x:75*fx,y:25*fy},{id:'C3',x:45*fx,y:80*fy}]; planLifts=Array.from({length:12},(_,i)=>({id:'L'+(i+1),x:(15+(i%4)*20)*fx,y:(42+Math.floor(i/4)*16)*fy,weightT:wMin+(wMax-wMin)*((i*5)%12)/11})); planRestrictedZones=[{id:'RZ1',type:'rect',x1:40*fx,y1:40*fy,x2:60*fx,y2:60*fy}]; _refreshPlanUI(); $('planStatus').textContent='기본 현장 배치와 제한구역을 생성했습니다.';}
+function syncPlanText(){if(!$('planLayoutText'))return; $('planLayoutText').value=[...planCranes.map(c=>`crane,${c.id},${fmt(c.x,2)},${fmt(c.y,2)}`),...planLifts.map(l=>`lift,${l.id},${fmt(l.x,2)},${fmt(l.y,2)},${fmt(liftWeight(l),2)}`),...planRestrictedZones.map(z=>`restricted,${z.id},${fmt(z.x1,2)},${fmt(z.y1,2)},${fmt(z.x2,2)},${fmt(z.y2,2)}`)].join('\n');}
+function applyPlanText(){const lines=$('planLayoutText').value.split(/\n+/), cs=[], ls=[], zs=[]; for(const line of lines){const p=line.split(',').map(x=>x.trim()); if(p.length<4)continue; const kind=p[0].toLowerCase(); if(kind==='crane')cs.push({id:p[1],x:clamp(+p[2]),y:clamp(+p[3])}); if(kind==='lift'){const lift={id:p[1],x:clamp(+p[2]),y:clamp(+p[3])}; const wt=+p[4]; lift.weightT=(clampLiftWeight(wt) ?? defaultLiftWeightValue()); ls.push(lift);} if(['restricted','zone','rz'].includes(kind)&&p.length>=6)zs.push({id:p[1],type:'rect',x1:clamp(+p[2]),y1:clamp(+p[3]),x2:clamp(+p[4]),y2:clamp(+p[5])});} if(cs.length)planCranes=cs; if(ls.length)planLifts=ls; planRestrictedZones=zs; _refreshPlanUI();}
 function addPlanCrane(){planCranes.push({id:_nextPlanId(planCranes,'C'),x:10+planCranes.length*12,y:10}); _refreshPlanUI();}
-function addPlanLift(){planLifts.push({id:_nextPlanId(planLifts,'L'),x:50,y:50}); _refreshPlanUI();}
-function addPlanRestrictedZone(){planRestrictedZones.push({id:_nextPlanId(planRestrictedZones,'RZ'),type:'rect',x1:40,y1:40,x2:60,y2:60}); _refreshPlanUI();}
+function addPlanLift(){planLifts.push({id:_nextPlanId(planLifts,'L'),x:50,y:50,weightT:defaultLiftWeightValue()}); _refreshPlanUI();}
+function addPlanRestrictedZone(){const fx=W/100,fy=H/100; planRestrictedZones.push({id:_nextPlanId(planRestrictedZones,'RZ'),type:'rect',x1:40*fx,y1:40*fy,x2:60*fx,y2:60*fy}); _refreshPlanUI();}
 function refreshPlanDeleteSelect(){const sel=$('planDeleteSelect'); if(!sel)return; const prev=sel.value; const opts=[]; planCranes.forEach((c,i)=>opts.push(`<option value="crane:${i}">크레인 ${_escHtml(c.id)} · (${(+c.x).toFixed(1)}, ${(+c.y).toFixed(1)})</option>`)); planLifts.forEach((l,i)=>opts.push(`<option value="lift:${i}">양중물 ${_escHtml(l.id)} · (${(+l.x).toFixed(1)}, ${(+l.y).toFixed(1)})</option>`)); planRestrictedZones.forEach((z,i)=>opts.push(`<option value="zone:${i}">제한구역 ${_escHtml(z.id)} · (${(+z.x1).toFixed(1)},${(+z.y1).toFixed(1)})-(${(+z.x2).toFixed(1)},${(+z.y2).toFixed(1)})</option>`)); sel.innerHTML = opts.length ? opts.join('') : '<option value="">(삭제할 항목 없음)</option>'; if(prev && Array.from(sel.options).some(o=>o.value===prev)) sel.value=prev;}
+function refreshPlanLiftWeightTable(){
+  const body=$('planLiftWeightBody'); if(!body)return;
+  if(!planLifts.length){body.innerHTML='<tr><td colspan="4" class="note">양중물을 추가하거나 기본 배치를 생성하세요.</td></tr>'; return;}
+  const curve=selectedPlanCapacityCurve();
+  body.innerHTML=planLifts.map((l,i)=>{
+    const w=liftWeight(l);
+    const rated=curve?ratedMaxRadiusForWeight(w,curve,+($('planCraneRadius')?.value)||18):null;
+    const ratedText=curve?(rated>=0?`R ≤ ${fmt(rated,1)}m`:'정격 초과'):'단일 작업반경';
+    const ratedColor=curve&&rated<0?'#fecaca':'#bae6fd';
+    return `<tr>
+      <td><b>${_escHtml(l.id)}</b></td>
+      <td style="color:#94a3b8">(${fmt(+l.x,1)}, ${fmt(+l.y,1)})</td>
+      <td>
+        <div class="lift-weight-control">
+          <button type="button" class="secondary lift-weight-step" aria-label="${_escHtml(l.id)} 무게 0.1t 감소" onclick="adjustPlanLiftWeight(${i},-0.1)">-</button>
+          <input class="lift-weight-input" type="number" inputmode="decimal" min="0" max="50" step="0.1" value="${fmt(w,1)}" aria-label="${_escHtml(l.id)} 무게(t)" oninput="updatePlanLiftWeight(${i},this.value,false)" onchange="updatePlanLiftWeight(${i},this.value,true)">
+          <button type="button" class="secondary lift-weight-step" aria-label="${_escHtml(l.id)} 무게 0.1t 증가" onclick="adjustPlanLiftWeight(${i},0.1)">+</button>
+        </div>
+      </td>
+      <td style="color:${ratedColor}">${ratedText}</td>
+    </tr>`;
+  }).join('');
+}
+function parseLiftWeightInput(value){
+  if(typeof value==='string' && value.trim()==='')return null;
+  return clampLiftWeight(value);
+}
+function updatePlanLiftWeight(idx,value,refresh=false){
+  if(idx<0||idx>=planLifts.length)return;
+  const next=parseLiftWeightInput(value);
+  if(next==null){if(refresh)refreshPlanLiftWeightTable(); return;}
+  planLifts[idx].weightT=next;
+  syncPlanText();
+  drawPlanEditor();
+  syncAutoRewardLayoutInfo?.(false);
+  if(refresh)refreshPlanLiftWeightTable();
+}
+function adjustPlanLiftWeight(idx,delta){
+  if(idx<0||idx>=planLifts.length)return;
+  const next=clampLiftWeight(Math.round((liftWeight(planLifts[idx])+(+delta||0))*10)/10);
+  updatePlanLiftWeight(idx,next ?? 0,true);
+}
 function _deletePlanItem(kind, idx){let removed=null; if(kind==='crane' && idx>=0 && idx<planCranes.length){removed={label:'크레인 '+planCranes[idx].id}; planCranes.splice(idx,1);} else if(kind==='lift' && idx>=0 && idx<planLifts.length){removed={label:'양중물 '+planLifts[idx].id}; planLifts.splice(idx,1);} else if(kind==='zone' && idx>=0 && idx<planRestrictedZones.length){removed={label:'제한구역 '+planRestrictedZones[idx].id}; planRestrictedZones.splice(idx,1);} if(removed){_refreshPlanUI(); $('planStatus').textContent=`${removed.label} 을(를) 삭제했습니다.`;} return removed;}
 function deletePlanSelection(){const sel=$('planDeleteSelect'); if(!sel||!sel.value)return; const [kind,idxStr]=sel.value.split(':'); _deletePlanItem(kind, +idxStr);}
 function clearAllPlanItems(){if(!confirm('현재 캔버스의 크레인·양중물·제한구역을 모두 비웁니다. 계속하시겠습니까?'))return; planCranes=[]; planLifts=[]; planRestrictedZones=[]; _refreshPlanUI(); $('planStatus').textContent='현장 배치를 모두 비웠습니다.';}
@@ -719,7 +1206,7 @@ function nearestPlanItem(pt){
   return best;
 }
 function drawZoneHandles(ctx,cv,zones){zones.forEach(z=>{const corners=[{x:+z.x1,y:+z.y1},{x:+z.x2,y:+z.y1},{x:+z.x1,y:+z.y2},{x:+z.x2,y:+z.y2}]; corners.forEach(c=>{ctx.fillStyle='#fef2f2';ctx.strokeStyle='#ef4444';ctx.lineWidth=2;ctx.fillRect(sx(c.x,cv)-5,sy(c.y,cv)-5,10,10);ctx.strokeRect(sx(c.x,cv)-5,sy(c.y,cv)-5,10,10);});});}
-function drawPlanEditor(){const cv=$('planCanvas'); if(!cv)return; const ctx=cv.getContext('2d'); ctx.clearRect(0,0,cv.width,cv.height); ctx.fillStyle='#020617';ctx.fillRect(0,0,cv.width,cv.height); ctx.strokeStyle='#1e293b'; for(let g=0;g<=100;g+=20){ctx.beginPath();ctx.moveTo(sx(g,cv),0);ctx.lineTo(sx(g,cv),cv.height);ctx.stroke();ctx.beginPath();ctx.moveTo(0,sy(g,cv));ctx.lineTo(cv.width,sy(g,cv));ctx.stroke();} drawRestrictedZones(ctx,cv,planRestrictedZones); drawZoneHandles(ctx,cv,planRestrictedZones); const cr=+$('planCraneRadius')?.value||18; planLifts.forEach(l=>{ctx.fillStyle='#f59e0b';ctx.beginPath();ctx.arc(sx(l.x,cv),sy(l.y,cv),6,0,Math.PI*2);ctx.fill();ctx.fillStyle='#e5e7eb';ctx.fillText(l.id,sx(l.x,cv)+7,sy(l.y,cv)-7);}); planCranes.forEach((c,i)=>{drawCircle(ctx,cv,c.x,c.y,cr,craneColor(i),true,.6); ctx.fillStyle=craneColor(i);ctx.fillRect(sx(c.x,cv)-8,sy(c.y,cv)-8,16,16);ctx.fillStyle='#e5e7eb';ctx.fillText(c.id,sx(c.x,cv)+10,sy(c.y,cv)+4);});}
+function drawPlanEditor(){const cv=$('planCanvas'); if(!cv)return; const ctx=cv.getContext('2d'); ctx.clearRect(0,0,cv.width,cv.height); ctx.fillStyle='#020617';ctx.fillRect(0,0,cv.width,cv.height); ctx.strokeStyle='#1e293b'; const _gs=_gridStep(); for(let g=0;g<=W+1e-6;g+=_gs){ctx.beginPath();ctx.moveTo(sx(g,cv),0);ctx.lineTo(sx(g,cv),cv.height);ctx.stroke();ctx.beginPath();ctx.moveTo(0,sy(g,cv));ctx.lineTo(cv.width,sy(g,cv));ctx.stroke();} drawRestrictedZones(ctx,cv,planRestrictedZones); drawLiftRatedRadiusZones(ctx,cv,planLifts,selectedPlanCapacityCurve()); drawZoneHandles(ctx,cv,planRestrictedZones); const cr=+$('planCraneRadius')?.value||18; planLifts.forEach(l=>{ctx.fillStyle='#f59e0b';ctx.beginPath();ctx.arc(sx(l.x,cv),sy(l.y,cv),6,0,Math.PI*2);ctx.fill();ctx.fillStyle='#e5e7eb';ctx.fillText(`${l.id} ${fmt(liftWeight(l),0)}t`,sx(l.x,cv)+7,sy(l.y,cv)-7);}); planCranes.forEach((c,i)=>{drawCircle(ctx,cv,c.x,c.y,cr,craneColor(i),true,.6); ctx.fillStyle=craneColor(i);ctx.fillRect(sx(c.x,cv)-8,sy(c.y,cv)-8,16,16);ctx.fillStyle='#e5e7eb';ctx.fillText(c.id,sx(c.x,cv)+10,sy(c.y,cv)+4);});}
 function installPlanCanvasHandlers(){
   const cv=$('planCanvas'); if(!cv||cv._installed)return; cv._installed=true;
   cv.addEventListener('mousedown',ev=>{if(ev.button!==0 || ev.shiftKey)return; const pt=planCanvasXY(ev); planDrag=nearestPlanItem(pt);});
@@ -760,7 +1247,7 @@ async function trainFromCurrentLayout(){
   applyPlanText();
   if(!planCranes.length || !planLifts.length){ $('planStatus').textContent='크레인과 양중물이 최소 1개씩 필요합니다.'; return; }
   const payload = trainingPayload();
-  payload.anchor_layout = { cranes: planCranes, lifts: planLifts, restrictedZones: planRestrictedZones };
+  payload.anchor_layout = { cranes: planCranes, lifts: planLifts.map(liftPayload), restrictedZones: planRestrictedZones };
   payload.anchor_jitter = +$('planTrainJitter').value || 0;
   payload.num_cranes = planCranes.length;
   payload.num_lifts = planLifts.length;
@@ -776,11 +1263,41 @@ async function trainFromCurrentLayout(){
     $('trainLog').textContent = data.job.command || '';
     showTab('train');
     if(trainPollTimer) clearInterval(trainPollTimer);
-    trainPollTimer = setInterval(pollTrainingStatus, 2000);
+    trainPollTimer = setInterval(pollTrainingStatus, 1000);
     await pollTrainingStatus();
   } catch(e){ $('planStatus').textContent = `학습 시작 실패: ${e.message}. 서버로 열었는지 확인하세요.`; }
 }
-async function runPlanningAgent(){applyPlanText(); const payload={modelPath:$('planModelPath').value,policy:$('planPolicy').value,candidate_k:num('planCandidateK'),max_steps:num('planMaxSteps'),fixed_duration:num('planFixedDuration'),setup_time:num('planSetupTime'),crane_radius:num('planCraneRadius'),cranes:planCranes,lifts:planLifts,restrictedZones:planRestrictedZones,r_single:num('rwSingle'),r_all:num('rwAll'),r_same:num('rwSame'),p_idle:num('rwIdle'),p_inter_soft:num('rwSoft'),p_time:num('rwTime'),p_move:num('rwMove')}; $('planStatus').textContent='현재 배치로 양중계획 생성 중...'; try{const r=await fetch('/api/plan/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}); const data=await r.json(); if(!data.ok)throw new Error(data.message||'planning failed'); currentPolicyResult=data.result; currentLevel={level:{num_lifts:planLifts.length},config:{crane_radius:payload.crane_radius}}; renderMetrics(currentPolicyResult); renderCompare({unseen:{[payload.policy]:currentPolicyResult}},'unseen'); renderSchedule(currentPolicyResult); setupReplay(currentPolicyResult); drawReplayFrame(currentPolicyResult,0); drawGanttChart(currentPolicyResult); $('planStatus').textContent=`계획 생성 완료: makespan ${fmt(currentPolicyResult.makespan,1)}, 완료 ${currentPolicyResult.done}/${currentPolicyResult.total}, HardExecuted ${currentPolicyResult.hardExecuted}, RestrictedExecuted ${currentPolicyResult.restrictedExecuted??0}`; showTab('results');}catch(e){$('planStatus').textContent=`계획 생성 실패: ${e.message}. 서버로 열었는지 확인하세요.`;}}
+async function runPlanningAgent(){
+  applySelectedModelPlanConfig();
+  applyPlanText();
+  const payload={
+    modelPath:$('planModelPath').value,
+    policy:$('planPolicy').value,
+    candidate_k:num('planCandidateK'),
+    max_steps:num('planMaxSteps'),
+    fixed_duration:num('planFixedDuration'),
+    setup_time:num('planSetupTime'),
+    teardown_time:num('planTeardownTime'),
+    crane_radius:num('planCraneRadius'),
+    lift_setup_inner_fraction:LIFT_SETUP_INNER_FRACTION,
+    lift_setup_area_rings:LIFT_SETUP_AREA_RINGS,
+    lift_setup_area_angles:LIFT_SETUP_AREA_ANGLES,
+    site_width:W,
+    site_height:H,
+    cranes:planCranes,
+    lifts:planLifts.map(liftPayload),
+    restrictedZones:planRestrictedZones,
+    r_single:num('rwSingle'),
+    r_all:num('rwAll'),
+    r_same:num('rwSame'),
+    p_idle:num('rwIdle'),
+    p_inter_soft:num('rwSoft'),
+    p_time:num('rwTime'),
+    p_move:num('rwMove')
+  };
+  $('planStatus').textContent='현재 배치로 양중계획 생성 중...';
+  try{const r=await fetch('/api/plan/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}); const data=await r.json(); if(!data.ok)throw new Error(data.message||'planning failed'); currentPolicyResult=data.result; const applied=currentPolicyResult.appliedConfig||payload; currentLevel={level:{num_lifts:planLifts.length},config:{crane_radius:applied.crane_radius??payload.crane_radius}}; renderMetrics(currentPolicyResult); renderCompare({unseen:{[payload.policy]:currentPolicyResult}},'unseen'); renderSchedule(currentPolicyResult); setupReplay(currentPolicyResult); drawReplayFrame(currentPolicyResult,0); drawGanttChart(currentPolicyResult); $('planStatus').textContent=`계획 생성 완료: makespan ${fmt(currentPolicyResult.makespan,1)}, 완료 ${currentPolicyResult.done}/${currentPolicyResult.total}, HardExecuted ${currentPolicyResult.hardExecuted}, RestrictedExecuted ${currentPolicyResult.restrictedExecuted??0}`; showTab('results');}catch(e){$('planStatus').textContent=`계획 생성 실패: ${e.message}. 서버로 열었는지 확인하세요.`;}
+}
 
 const AUTO_REWARD_KEYS=['r_single','r_all','r_same','p_idle','p_inter_soft','p_time','p_move'];
 const AUTO_REWARD_DEFAULT_SPACE={
@@ -794,7 +1311,8 @@ function drawAutoRewardLayoutPreview(){
   ctx.clearRect(0,0,cv.width,cv.height);
   ctx.fillStyle='#020617';ctx.fillRect(0,0,cv.width,cv.height);
   ctx.strokeStyle='#1e293b';ctx.lineWidth=1;
-  for(let g=0;g<=100;g+=20){
+  const _gsAr=_gridStep();
+  for(let g=0;g<=W+1e-6;g+=_gsAr){
     ctx.beginPath();ctx.moveTo(sx(g,cv),0);ctx.lineTo(sx(g,cv),cv.height);ctx.stroke();
     ctx.beginPath();ctx.moveTo(0,sy(g,cv));ctx.lineTo(cv.width,sy(g,cv));ctx.stroke();
   }
@@ -812,8 +1330,8 @@ function drawAutoRewardLayoutPreview(){
 }
 function _fmtSitePoint(o){return `${o.id||'-'} (${fmt(o.x,1)}, ${fmt(o.y,1)})${o.type?` · ${o.type}`:''}`;}
 function _fmtZone(z){return `${z.id||'-'} (${fmt(z.x1,1)}, ${fmt(z.y1,1)})-(${fmt(z.x2,1)}, ${fmt(z.y2,1)})`;}
-function syncAutoRewardLayoutInfo(){
-  applyPlanText();
+function syncAutoRewardLayoutInfo(applyText=true){
+  if(applyText) applyPlanText();
   const msg=`현재 layout: ${planCranes.length}크레인 · ${planLifts.length}양중물 · ${planRestrictedZones.length}제한구역`;
   if($('arLayoutStatus')) $('arLayoutStatus').textContent=msg;
   if($('arSiteCranes')) $('arSiteCranes').textContent=String(planCranes.length);
@@ -847,8 +1365,11 @@ function resetAutoRewardSearchSpace(){
 }
 function autoRewardPayload(){
   if(!syncAutoRewardLayoutInfo()) throw new Error('크레인과 양중물이 최소 1개씩 필요합니다.');
+  const base=trainingPayload();
   return {
-    layout:{cranes:planCranes,lifts:planLifts,restrictedZones:planRestrictedZones},
+    layout:{cranes:planCranes,lifts:planLifts.map(liftPayload),restrictedZones:planRestrictedZones},
+    site_width:W, site_height:H,
+    fixed_duration:base.fixed_duration, setup_time:base.setup_time, teardown_time:base.teardown_time, crane_radius:base.crane_radius, lift_setup_inner_fraction:base.lift_setup_inner_fraction, lift_setup_area_rings:base.lift_setup_area_rings, lift_setup_area_angles:base.lift_setup_area_angles, default_lift_weight_t:base.default_lift_weight_t, lift_weight_min_t:base.lift_weight_min_t, lift_weight_max_t:base.lift_weight_max_t, crane_capacity_curve:base.crane_capacity_curve, candidate_k:base.candidate_k,
     n_trials:num('arTrials')||30,
     episodes:num('arEpisodes')||150,
     anchor:!!$('arAnchor')?.checked,
@@ -1057,11 +1578,25 @@ function updateSeedRunsUI(){const cb=$('trEachEpisodeNew'); if(!cb)return; const
   const warn=$('trSeedRunsWarn'); if(warn) warn.style.display=on?'block':'none';
   if(on){const ep=+($('trEpisodes')?.value)||0; const base=+($('trBaseSeed')?.value)||0; const valCount=+($('trValCount')?.value)||0; if(ep>0){$('trSeedRuns').value=ep; $('trValStart').value=base+ep; $('trUnseenStart').value=base+ep+Math.max(0,valCount);}}
 }
+function applyLiftLoadPayload(p, scope='tr'){
+  const prefix=scope==='plan'?'plan':'tr';
+  if(scope==='plan')return p;
+  const def=num(`${prefix}DefaultLiftWeight`), lo=num(`${prefix}LiftWeightMin`), hi=num(`${prefix}LiftWeightMax`);
+  const cDef=clampLiftWeight(def), cLo=clampLiftWeight(lo), cHi=clampLiftWeight(hi);
+  if(cDef!=null)p.default_lift_weight_t=cDef;
+  if(cLo!=null)p.lift_weight_min_t=cLo;
+  if(cHi!=null)p.lift_weight_max_t=cHi;
+  const curve=parseCapacityCurveText();
+  if(curve.length)p.crane_capacity_curve=curve;
+  return p;
+}
 function trainingPayload(){const p={
-  episodes:num('trEpisodes'), num_cranes:num('trNumCranes'), num_lifts:num('trNumLifts'), candidate_k:num('trCandidateK'), base_seed:num('trBaseSeed'), seed_runs:num('trSeedRuns'), fixed_duration:num('trFixedDuration'), setup_time:num('trSetupTime'), crane_radius:num('trCraneRadius'),
+  episodes:num('trEpisodes'), num_cranes:num('trNumCranes'), num_lifts:num('trNumLifts'), candidate_k:num('trCandidateK'), base_seed:num('trBaseSeed'), seed_runs:num('trSeedRuns'), fixed_duration:num('trFixedDuration'), setup_time:num('trSetupTime'), teardown_time:num('trTeardownTime'), crane_radius:num('trCraneRadius'), lift_setup_inner_fraction:LIFT_SETUP_INNER_FRACTION, lift_setup_area_rings:LIFT_SETUP_AREA_RINGS, lift_setup_area_angles:LIFT_SETUP_AREA_ANGLES,
+  site_width:W, site_height:H,
   seen_seed_start:num('trSeenStart'), seen_seed_count:num('trSeenCount'), validation_seed_start:num('trValStart'), validation_seed_count:num('trValCount'), unseen_seed_start:num('trUnseenStart'), unseen_seed_count:num('trUnseenCount'),
   r_single:num('rwSingle'), r_all:num('rwAll'), r_same:num('rwSame'), p_idle:num('rwIdle'), p_inter_soft:num('rwSoft'), p_time:num('rwTime'), p_move:num('rwMove')
 };
+  applyLiftLoadPayload(p,'tr');
   if(selectedInitMode()==='resume'){const sel=$('trainInitModelPath'); if(sel && sel.value) p.initModelPath=sel.value;}
   if($('trEachEpisodeNew')?.checked && p.episodes) p.seed_runs=p.episodes;
   const ct=_buildCraneTypesPayload(); if(ct.crane_types) p.crane_types=ct.crane_types; if(ct.default_crane_type) p.default_crane_type=ct.default_crane_type;
@@ -1072,7 +1607,7 @@ function trainingPayload(){const p={
 // so the user can pick different layouts for training vs. on-the-fly planning.
 let trRestrictedZones=[];
 function _nextRestrictedId(){const used=new Set(trRestrictedZones.map(z=>z.id)); for(let i=1;i<999;i++){const id=`RZ${i}`; if(!used.has(id)) return id;} return `RZ${Date.now()%1000}`;}
-function addRestrictedZoneRow(){trRestrictedZones.push({id:_nextRestrictedId(),x1:40,y1:40,x2:60,y2:60}); _refreshTrainRestrictedUI();}
+function addRestrictedZoneRow(){const fx=W/100,fy=H/100; trRestrictedZones.push({id:_nextRestrictedId(),x1:40*fx,y1:40*fy,x2:60*fx,y2:60*fy}); _refreshTrainRestrictedUI();}
 function removeRestrictedZoneRow(idx){trRestrictedZones.splice(idx,1); _refreshTrainRestrictedUI();}
 function copyRestrictedFromPlan(){
   if(!Array.isArray(planRestrictedZones)||!planRestrictedZones.length){$('trRestrictedStatus').textContent='현장 배치 탭에 제한구역이 없습니다.'; return;}
@@ -1164,11 +1699,59 @@ function _collectTrainRestrictedZones(){
 function updateInitModelUI(){const sel=$('trainInitModelPath'); if(!sel)return; sel.disabled = selectedInitMode()!=='resume';}
 let _modelCache=[];
 const DEFAULT_PLAN_MODEL='python_mappo/baselines/restricted_detour_mappo_150ep_valaware_baseline/pytorch_mappo_model.pt';
-function _planOptionLabel(m){const meta=m.meta||{}; const lbl=meta.label&&meta.label.name?`[${meta.label.name}] `:''; const dim=(meta.num_cranes!=null&&meta.num_lifts!=null)?` · ${meta.num_cranes}C×${meta.num_lifts}L`:''; const k=meta.candidate_k!=null?` K=${meta.candidate_k}`:''; const val=(meta.autoRewardScore!=null)?` · Score ${(+meta.autoRewardScore).toFixed(1)}`:((meta.validationMakespan!=null)?` · Val ${(+meta.validationMakespan).toFixed(1)}`:((meta.bestMakespan!=null)?` · Best ${(+meta.bestMakespan).toFixed(1)}`:'')); return `${lbl}${m.path}${dim}${k}${val}`;}
-async function loadModelList(){try{const r=await fetch('/api/models/list'); const data=await r.json(); if(!data.ok) throw new Error(data.message||'failed'); _modelCache = data.models||[]; const sel=$('trainInitModelPath'); if(sel){const prev=sel.value; sel.innerHTML = _modelCache.length ? _modelCache.map(m=>{const dt=new Date(m.mtime*1000).toLocaleString(); const label=(m.meta&&m.meta.label&&m.meta.label.name)?` [${m.meta.label.name}]`:''; return `<option value="${m.path}">${m.path}${label} · ${dt}</option>`;}).join('') : '<option value="">(.pt 파일을 찾을 수 없음)</option>'; if(prev && _modelCache.some(m=>m.path===prev)) sel.value=prev;}
-  const psel=$('planModelPath'); if(psel){const prevPlan=psel.value||DEFAULT_PLAN_MODEL; psel.innerHTML = _modelCache.length ? _modelCache.map(m=>`<option value="${m.path}">${_planOptionLabel(m)}</option>`).join('') : '<option value="">(.pt 파일을 찾을 수 없음)</option>'; if(prevPlan && _modelCache.some(m=>m.path===prevPlan)) psel.value=prevPlan; else if(_modelCache.length) psel.value=_modelCache[0].path; updatePlanModelInfo();}
-  return _modelCache;}catch(e){const sel=$('trainInitModelPath'); if(sel) sel.innerHTML=`<option value="">목록 로드 실패: ${e.message}</option>`; const psel=$('planModelPath'); if(psel) psel.innerHTML=`<option value="">목록 로드 실패: ${e.message}</option>`; return [];}}
-function updatePlanModelInfo(){const box=$('planModelInfo'); if(!box)return; const psel=$('planModelPath'); const path=psel?psel.value:''; if(!path){box.textContent='선택한 모델 정보가 여기에 표시됩니다.'; return;} const m=_modelCache.find(x=>x.path===path); if(!m){box.innerHTML=`<code>${_escHtml(path)}</code> <span style="color:var(--muted)">— 메타데이터를 찾을 수 없습니다.</span>`; return;} const meta=m.meta||{}; const lbl=meta.label||{}; const parts=[]; if(lbl.name) parts.push(`<b style="color:#e5e7eb">${_escHtml(lbl.name)}</b>`); parts.push(`<code style="font-size:12px">${_escHtml(m.path)}</code>`); const facts=[]; const kind=meta.kind==='curriculum'?`커리큘럼${meta.levelName?` · ${_escHtml(meta.levelName)}`:''}`:(meta.kind==='single'?'단일':null); if(kind) facts.push(kind); if(meta.num_cranes!=null && meta.num_lifts!=null) facts.push(`${meta.num_cranes}C × ${meta.num_lifts}L`+(meta.candidate_k!=null?` (K=${meta.candidate_k})`:'')); if(Array.isArray(meta.craneTypes)&&meta.craneTypes.length) facts.push(`타입: ${meta.craneTypes.map(_escHtml).join(', ')}`); if(meta.trainEpisodes!=null) facts.push(`Episodes ${meta.trainEpisodes}`); if(meta.bestMakespan!=null) facts.push(`Best ${(+meta.bestMakespan).toFixed(2)}`); if(meta.validationMakespan!=null) facts.push(`Validation ${(+meta.validationMakespan).toFixed(2)}`); if(meta.unseenMakespan!=null) facts.push(`Unseen ${(+meta.unseenMakespan).toFixed(2)}`); if(facts.length) parts.push(`<span style="color:#bfdbfe">${facts.join(' · ')}</span>`); if(lbl.memo) parts.push(`<span style="color:var(--muted)">메모: ${_escHtml(lbl.memo)}</span>`); box.innerHTML=parts.join('<br>');}
+const MODEL_PLAN_PARAM_FIELDS=[
+  ['candidate_k','planCandidateK','K'],
+  ['max_steps','planMaxSteps','max'],
+  ['fixed_duration','planFixedDuration','lift'],
+  ['setup_time','planSetupTime','setup'],
+  ['teardown_time','planTeardownTime','teardown'],
+  ['crane_radius','planCraneRadius','radius'],
+];
+function _metaNum(meta,key){const v=+(meta||{})[key]; return Number.isFinite(v)?v:null;}
+function _selectedPlanModel(){const path=$('planModelPath')?.value||''; return _modelCache.find(x=>x.path===path)||null;}
+function _setPlanInputFromMeta(meta,key,id){
+  const v=_metaNum(meta,key);
+  if(v==null)return false;
+  setVal(id,v);
+  return true;
+}
+function applySelectedModelPlanConfig(){
+  const m=_selectedPlanModel();
+  if(!m)return [];
+  const meta=m.meta||{};
+  const applied=[];
+  MODEL_PLAN_PARAM_FIELDS.forEach(([key,id,label])=>{
+    if(_setPlanInputFromMeta(meta,key,id))applied.push(label);
+  });
+  if(_metaNum(meta,'teardown_time')!=null)syncTeardownTime('planTeardownTime');
+  const site=_metaNum(meta,'site_width') ?? _metaNum(meta,'site_size');
+  if(site!=null && site>0){setSiteSize(site); applied.push('site');}
+  if(applied.length && typeof drawPlanEditor==='function')drawPlanEditor();
+  if(typeof refreshPlanLiftWeightTable==='function')refreshPlanLiftWeightTable();
+  return applied;
+}
+function _planOptionLabel(m){const meta=m.meta||{}; const lbl=meta.label&&meta.label.name?`[${meta.label.name}] `:''; const dim=(meta.num_cranes!=null&&meta.num_lifts!=null)?` · ${meta.num_cranes}C×${meta.num_lifts}L`:''; const k=meta.candidate_k!=null?` K=${meta.candidate_k}`:''; const time=(meta.fixed_duration!=null||meta.setup_time!=null||meta.teardown_time!=null)?` · T ${_fmtNum(meta.fixed_duration,1)}/${_fmtNum(meta.setup_time,1)}/${_fmtNum(meta.teardown_time,1)}`:''; const load=(meta.lift_weight_min_t!=null||meta.lift_weight_max_t!=null)?` · load ${_fmtNum(meta.lift_weight_min_t,1)}-${_fmtNum(meta.lift_weight_max_t,1)}t`:''; const val=(meta.autoRewardScore!=null)?` · Score ${(+meta.autoRewardScore).toFixed(1)}`:((meta.validationMakespan!=null)?` · Val ${(+meta.validationMakespan).toFixed(1)}`:((meta.bestMakespan!=null)?` · Best ${(+meta.bestMakespan).toFixed(1)}`:'')); return `${lbl}${m.path}${dim}${k}${time}${load}${val}`;}
+async function loadModelList(){try{const r=await fetch('/api/models/list'); const data=await r.json(); if(!data.ok) throw new Error(data.message||'failed'); _modelCache = data.models||[]; const sel=$('trainInitModelPath'); if(sel){const prev=sel.value; sel.innerHTML = _modelCache.length ? _modelCache.map(m=>{const dt=new Date(m.mtime*1000).toLocaleString(); const label=(m.meta&&m.meta.label&&m.meta.label.name)?` [${m.meta.label.name}]`:''; return `<option value="${_escHtml(m.path)}">${_escHtml(`${m.path}${label} · ${dt}`)}</option>`;}).join('') : '<option value="">(.pt 파일을 찾을 수 없음)</option>'; if(prev && _modelCache.some(m=>m.path===prev)) sel.value=prev;}
+  const psel=$('planModelPath'); if(psel){const prevPlan=psel.value||DEFAULT_PLAN_MODEL; psel.innerHTML = _modelCache.length ? _modelCache.map(m=>`<option value="${_escHtml(m.path)}">${_escHtml(_planOptionLabel(m))}</option>`).join('') : '<option value="">(.pt 파일을 찾을 수 없음)</option>'; if(prevPlan && _modelCache.some(m=>m.path===prevPlan)) psel.value=prevPlan; else if(_modelCache.length) psel.value=_modelCache[0].path; updatePlanModelInfo();}
+  return _modelCache;}catch(e){const sel=$('trainInitModelPath'); if(sel) sel.innerHTML=`<option value="">${_escHtml(`목록 로드 실패: ${e.message}`)}</option>`; const psel=$('planModelPath'); if(psel) psel.innerHTML=`<option value="">${_escHtml(`목록 로드 실패: ${e.message}`)}</option>`; return [];}}
+function updatePlanModelLoadInfo(meta=null){
+  const textBox=$('planModelLoadInfoText'); if(!textBox)return;
+  if(!meta){textBox.textContent='선택한 모델의 하중 범위와 정격하중 곡선이 여기에 표시됩니다.'; drawPlanCapacityCurvePreview(null); return;}
+  const parts=[];
+  const def=meta.default_lift_weight_t ?? meta.default_lift_weight ?? meta.lift_weight_t;
+  const lo=meta.lift_weight_min_t ?? meta.lift_weight_min;
+  const hi=meta.lift_weight_max_t ?? meta.lift_weight_max;
+  if(def!=null || lo!=null || hi!=null)parts.push(`모델 하중 설정: 기본 ${_fmtNum(def,1)}t · 범위 ${_fmtNum(lo,1)}~${_fmtNum(hi,1)}t`);
+  const curve=_normalizeUiCapacityCurve(meta.crane_capacity_curve);
+  if(curve.length){
+    parts.push(`정격하중 곡선 사용: ${curve.length}점 (계단식 보간)`);
+  } else {
+    parts.push('정격하중 곡선 없음: 이 모델은 단일 작업반경으로 AI 양중계획을 생성합니다.');
+  }
+  textBox.innerHTML=parts.map(_escHtml).join('<br>');
+  drawPlanCapacityCurvePreview(curve);
+}
+function updatePlanModelInfo(){const box=$('planModelInfo'); if(!box)return; const psel=$('planModelPath'); const path=psel?psel.value:''; if(!path){box.textContent='선택한 모델 정보가 여기에 표시됩니다.'; updatePlanModelLoadInfo(null); return;} const m=_selectedPlanModel(); if(!m){box.innerHTML=`<code>${_escHtml(path)}</code> <span style="color:var(--muted)">— 메타데이터를 찾을 수 없습니다.</span>`; updatePlanModelLoadInfo(null); return;} const applied=applySelectedModelPlanConfig(); const meta=m.meta||{}; updatePlanModelLoadInfo(meta); const lbl=meta.label||{}; const parts=[]; if(lbl.name) parts.push(`<b style="color:#e5e7eb">${_escHtml(lbl.name)}</b>`); parts.push(`<code style="font-size:12px">${_escHtml(m.path)}</code>`); const facts=[]; const kind=meta.kind==='curriculum'?`커리큘럼${meta.levelName?` · ${_escHtml(meta.levelName)}`:''}`:(meta.kind==='single'?'단일':(meta.kind==='auto_reward'?'자동 탐색':null)); if(kind) facts.push(kind); if(meta.num_cranes!=null && meta.num_lifts!=null) facts.push(`${meta.num_cranes}C × ${meta.num_lifts}L`+(meta.candidate_k!=null?` (K=${meta.candidate_k})`:'')); if(Array.isArray(meta.craneTypes)&&meta.craneTypes.length) facts.push(`타입: ${meta.craneTypes.map(_escHtml).join(', ')}`); if(meta.trainEpisodes!=null) facts.push(`Episodes ${meta.trainEpisodes}`); if(meta.bestMakespan!=null) facts.push(`Best ${(+meta.bestMakespan).toFixed(2)}`); if(meta.validationMakespan!=null) facts.push(`Validation ${(+meta.validationMakespan).toFixed(2)}`); if(meta.unseenMakespan!=null) facts.push(`Unseen ${(+meta.unseenMakespan).toFixed(2)}`); const timing=[]; if(meta.fixed_duration!=null) timing.push(`양중 ${_fmtNum(meta.fixed_duration,1)}`); if(meta.setup_time!=null) timing.push(`setup ${_fmtNum(meta.setup_time,1)}`); if(meta.teardown_time!=null) timing.push(`해체 ${_fmtNum(meta.teardown_time,1)}`); if(timing.length) facts.push(timing.join(' / ')); if(meta.crane_radius!=null) facts.push(`작업반경 ${_fmtNum(meta.crane_radius,1)}`); if(meta.lift_weight_min_t!=null||meta.lift_weight_max_t!=null) facts.push(`하중 ${_fmtNum(meta.lift_weight_min_t,1)}~${_fmtNum(meta.lift_weight_max_t,1)}t`); if(Array.isArray(meta.crane_capacity_curve)&&meta.crane_capacity_curve.length) facts.push(`정격곡선 ${meta.crane_capacity_curve.length}점`); else facts.push('정격곡선 없음'); if(meta.site_width!=null) facts.push(`현장 ${_fmtNum(meta.site_width,0)}m`); if(facts.length) parts.push(`<span style="color:#bfdbfe">${facts.join(' · ')}</span>`); if(applied.length) parts.push(`<span style="color:#a7f3d0">모델 학습 config를 계획 설정에 적용: ${applied.join(', ')}</span>`); if(lbl.memo) parts.push(`<span style="color:var(--muted)">메모: ${_escHtml(lbl.memo)}</span>`); box.innerHTML=parts.join('<br>');}
 async function refreshModelManager(){const st=$('modelMgrStatus'); if(st)st.textContent='로딩 중...'; await loadModelList(); renderModelManager(); if(st)st.textContent=`총 ${_modelCache.length}개`;}
 function _escHtml(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function _fmtBytes(n){if(!n&&n!==0)return '-'; if(n<1024)return `${n} B`; if(n<1048576)return `${(n/1024).toFixed(1)} KB`; return `${(n/1048576).toFixed(2)} MB`;}
@@ -1193,6 +1776,8 @@ function renderModelManager(){const tbody=$('modelMgrTbody'); if(!tbody)return; 
     const specBadges=[];
     if(meta.num_cranes!=null && meta.num_lifts!=null) specBadges.push(`<span class="badge badge-spec">${meta.num_cranes}C × ${meta.num_lifts}L</span>`);
     if(meta.candidate_k!=null) specBadges.push(`<span class="badge badge-spec">K=${meta.candidate_k}</span>`);
+    if(meta.lift_weight_min_t!=null||meta.lift_weight_max_t!=null) specBadges.push(`<span class="badge badge-spec">${_fmtNum(meta.lift_weight_min_t,1)}-${_fmtNum(meta.lift_weight_max_t,1)}t</span>`);
+    if(Array.isArray(meta.crane_capacity_curve)&&meta.crane_capacity_curve.length) specBadges.push(`<span class="badge badge-spec">curve ${meta.crane_capacity_curve.length}</span>`);
     const ep = meta.trainEpisodes ?? meta.configEpisodes;
     if(ep!=null) specBadges.push(`<span class="badge badge-spec">Episodes ${ep}</span>`);
     if(meta.autoRewardScore!=null) specBadges.push(`<span class="badge badge-spec">Score ${(+meta.autoRewardScore).toFixed(1)}${meta.autoRewardGrade?` ${_escHtml(meta.autoRewardGrade)}`:''}</span>`);
@@ -1217,26 +1802,64 @@ function renderModelManager(){const tbody=$('modelMgrTbody'); if(!tbody)return; 
 }
 async function saveModelLabel(btn){const tr=btn.closest('tr'); const path=tr.dataset.path; const name=tr.querySelector('.mm-name').value; const memo=tr.querySelector('.mm-memo').value; const st=$('modelMgrStatus'); btn.disabled=true; const orig=btn.textContent; btn.textContent='저장 중...'; try{const r=await fetch('/api/models/label',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path,name,memo})}); const data=await r.json(); if(!data.ok) throw new Error(data.message||'failed'); const m=_modelCache.find(x=>x.path===path); if(m){m.meta=m.meta||{}; if(data.cleared) delete m.meta.label; else m.meta.label=data.label;} btn.textContent='저장됨'; if(st)st.textContent=`${path} 저장됨`; setTimeout(()=>{btn.textContent=orig; btn.disabled=false;},900);}catch(e){btn.textContent=orig; btn.disabled=false; if(st)st.textContent=`저장 실패: ${e.message}`;}}
 function setVal(id,v){if($(id)&&v!==undefined&&v!==null)$(id).value=v;}
-async function loadTrainingDefaults(){try{const r=await fetch('/api/config'); if(!r.ok)throw new Error(`HTTP ${r.status}`); const c=await r.json(); setVal('trEpisodes',c.train_episodes); setVal('trNumCranes',c.num_cranes); setVal('trNumLifts',c.num_lifts); setVal('trCandidateK',c.candidate_k); setVal('trBaseSeed',c.base_seed); setVal('trSeedRuns',c.seed_runs); setVal('trFixedDuration',c.fixed_duration); setVal('trSetupTime',c.setup_time); setVal('trCraneRadius',c.crane_radius); setVal('trSeenStart',c.seen_seed_start); setVal('trSeenCount',c.seen_seed_count); setVal('trValStart',c.validation_seed_start); setVal('trValCount',c.validation_seed_count); setVal('trUnseenStart',c.unseen_seed_start); setVal('trUnseenCount',c.unseen_seed_count); const rw=c.reward||{}; setVal('rwSingle',rw.r_single); setVal('rwAll',rw.r_all); setVal('rwSame',rw.r_same); setVal('rwIdle',rw.p_idle); setVal('rwSoft',rw.p_inter_soft); setVal('rwTime',rw.p_time); setVal('rwMove',rw.p_move);
+let _syncingTeardownTime=false;
+function syncTeardownTime(sourceId){
+  if(_syncingTeardownTime)return;
+  const src=$(sourceId), dst=$(sourceId==='trTeardownTime'?'planTeardownTime':'trTeardownTime');
+  if(!src||!dst)return;
+  _syncingTeardownTime=true;
+  dst.value=src.value;
+  _syncingTeardownTime=false;
+}
+function installTeardownTimeSync(){
+  ['trTeardownTime','planTeardownTime'].forEach(id=>{
+    const el=$(id);
+    if(!el||el._teardownSyncInstalled)return;
+    el._teardownSyncInstalled=true;
+    el.addEventListener('input',()=>syncTeardownTime(id));
+    el.addEventListener('change',()=>syncTeardownTime(id));
+  });
+  syncTeardownTime('trTeardownTime');
+}
+async function loadTrainingDefaults(){try{
+  const r=await fetch('/api/config'); if(!r.ok)throw new Error(`HTTP ${r.status}`); const c=await r.json();
+  setVal('trEpisodes',c.train_episodes); setVal('trNumCranes',c.num_cranes); setVal('trNumLifts',c.num_lifts); setVal('trCandidateK',c.candidate_k); setVal('trBaseSeed',c.base_seed); setVal('trSeedRuns',c.seed_runs);
+  setVal('trFixedDuration',c.fixed_duration); setVal('trSetupTime',c.setup_time); setVal('trTeardownTime',c.teardown_time ?? 5); syncTeardownTime('trTeardownTime');
+  setVal('trCraneRadius',c.crane_radius);
+  const defW=c.default_lift_weight_t ?? c.default_lift_weight ?? c.lift_weight_t ?? 15;
+  const minW=c.lift_weight_min_t ?? c.lift_weight_min ?? defW;
+  const maxW=c.lift_weight_max_t ?? c.lift_weight_max ?? defW;
+  setVal('trDefaultLiftWeight',defW);
+  setVal('trLiftWeightMin',minW);
+  setVal('trLiftWeightMax',maxW);
+  setCapacityCurveText(c.crane_capacity_curve || c.rated_load_curve || c.ratedLoadCurve);
+  setVal('trSeenStart',c.seen_seed_start); setVal('trSeenCount',c.seen_seed_count); setVal('trValStart',c.validation_seed_start); setVal('trValCount',c.validation_seed_count); setVal('trUnseenStart',c.unseen_seed_start); setVal('trUnseenCount',c.unseen_seed_count);
+  const cfgSize=+(c.site_width ?? c.site_size); if(Number.isFinite(cfgSize) && cfgSize>0){setSiteSize(cfgSize);}
+  const rw=c.reward||{}; setVal('rwSingle',rw.r_single); setVal('rwAll',rw.r_all); setVal('rwSame',rw.r_same); setVal('rwIdle',rw.p_idle); setVal('rwSoft',rw.p_inter_soft); setVal('rwTime',rw.p_time); setVal('rwMove',rw.p_move);
   const ct=c.crane_types||{}; const defaultName=c.default_crane_type||''; const entries=Object.entries(ct); if(entries.length){_craneTypes=entries.map(([name,conf])=>({id:_newCraneTypeId(), name, isDefault:name===defaultName, reward:Object.fromEntries(Object.entries((conf||{}).reward||{}).map(([k,v])=>[k,String(v)]))})); if(!_craneTypes.some(t=>t.isDefault)) _craneTypes[0].isDefault=true; _saveCraneTypes(); renderCraneTypes();}
   const rz=c.restricted_zones||c.restrictedZones; if(Array.isArray(rz)&&rz.length){trRestrictedZones=rz.map((z,i)=>({id:String(z.id||`RZ${i+1}`),x1:+(z.x1??z.x??0),y1:+(z.y1??z.y??0),x2:+(z.x2??((+z.x||0)+(+z.w||0))),y2:+(z.y2??((+z.y||0)+(+z.h||0)))})); const tog=$('trUseRestricted'); if(tog) tog.checked=true;} if(c.restricted_clearance!=null) setVal('trRestrictedClearance',c.restricted_clearance);
   const rr=c.restricted_random||c.restrictedRandom; if(rr && typeof rr==='object'){if(rr.enabled){const tog=$('trUseRestricted'); if(tog) tog.checked=true; const radio=document.querySelector('input[name="trRestrictedMode"][value="random"]'); if(radio) radio.checked=true;} if(rr.count_min!=null) setVal('trRRCountMin',rr.count_min); if(rr.count_max!=null) setVal('trRRCountMax',rr.count_max); if(rr.width_min!=null) setVal('trRRWidthMin',rr.width_min); if(rr.width_max!=null) setVal('trRRWidthMax',rr.width_max); if(rr.height_min!=null) setVal('trRRHeightMin',rr.height_min); if(rr.height_max!=null) setVal('trRRHeightMax',rr.height_max);}
-  _refreshTrainRestrictedUI();
-  $('trainStatus').textContent='현재 config를 대시보드 입력값으로 불러왔습니다.'; renderTrainingCommand();}catch(e){$('trainStatus').textContent=`config 로드 실패: ${e.message}. 서버로 열었는지 확인하세요.`;}}
-function renderTrainingCommand(){const p=trainingPayload(); const outdir=`python_mappo/dashboard_runs/run_YYYYMMDD_HHMMSS`; const cmd=`python3 -m python_mappo.train --config ${outdir}/config.yaml --episodes ${p.episodes} --outdir ${outdir} --validation-start ${p.validation_seed_start} --validation-count ${p.validation_seed_count} --unseen-start ${p.unseen_seed_start} --unseen-count ${p.unseen_seed_count}`; $('trainCommand').textContent=`보상함수: R = ${p.r_single}*complete + ${p.r_all}*allDone + ${p.r_same}*sameRadius + (${p.p_idle})*idle + (${p.p_inter_soft})*soft + (${p.p_time})*taskTime + (${p.p_move})*moveDistance\n\n${cmd}`;}
-let currentJobId=null, trainPollTimer=null, trainProgress=[];
-function resetTrainProgress(){trainProgress=[]; const p=$('trainProgressPanel'); if(p)p.style.display='none'; const cv=$('trainEpisodePreview'); if(cv){const ctx=cv.getContext('2d'); ctx.clearRect(0,0,cv.width,cv.height);} const lbl=$('trainPreviewLabel'); if(lbl) lbl.textContent='-';}
+  _refreshTrainRestrictedUI(); drawPlanEditor();
+  $('trainStatus').textContent='현재 config를 대시보드 입력값으로 불러왔습니다.'; renderTrainingCommand();
+}catch(e){$('trainStatus').textContent=`config 로드 실패: ${e.message}. 서버로 열었는지 확인하세요.`;}}
+function renderTrainingCommand(){const p=trainingPayload(); const outdir=`python_mappo/dashboard_runs/run_YYYYMMDD_HHMMSS`; const cmd=`python3 -m python_mappo.train --config ${outdir}/config.yaml --episodes ${p.episodes} --outdir ${outdir} --validation-start ${p.validation_seed_start} --validation-count ${p.validation_seed_count} --unseen-start ${p.unseen_seed_start} --unseen-count ${p.unseen_seed_count} --final-eval-max 1 --skip-final-checkpoint-eval`; const loadLine=`하중: 기본 ${fmt(p.default_lift_weight_t,1)}t · 범위 ${fmt(p.lift_weight_min_t,1)}~${fmt(p.lift_weight_max_t,1)}t · 정격곡선 ${p.crane_capacity_curve?.length||0}점`; $('trainCommand').textContent=`${loadLine}\n보상함수: R = ${p.r_single}*complete + ${p.r_all}*allDone + ${p.r_same}*sameRadius + (${p.p_idle})*idle + (${p.p_inter_soft})*soft + (${p.p_time})*taskTime + (${p.p_move})*moveDistance\n\n${cmd}`;}
+let currentJobId=null, trainPollTimer=null, trainProgress=[], _trainCompletionAnnouncedJobId=null;
+function resetTrainProgress(){trainProgress=[]; const p=$('trainProgressPanel'); if(p)p.style.display='none'; const cv=$('trainEpisodePreview'); if(cv){const ctx=cv.getContext('2d'); ctx.clearRect(0,0,cv.width,cv.height);} const lbl=$('trainPreviewLabel'); if(lbl) lbl.textContent='-'; setTrainProgressBar(0,false);}
+function setTrainProgressBar(pct,isComplete){const bar=$('trainProgressBar'),lbl=$('trainProgressBarLabel'); if(!bar||!lbl)return; const clamped=Math.max(0,Math.min(100,+pct||0)); bar.style.width=`${clamped}%`; lbl.textContent=`${clamped.toFixed(1)}%`; if(isComplete){bar.style.background='linear-gradient(90deg,#16a34a,#22c55e)'; lbl.style.color='#bbf7d0';} else {bar.style.background='linear-gradient(90deg,#22c55e,#38bdf8)'; lbl.style.color='#e2e8f0';}}
 function drawEpisodePreview(layout){
   const cv=$('trainEpisodePreview'); if(!cv) return;
-  const ctx=cv.getContext('2d'); const W=cv.width, H=cv.height;
-  ctx.fillStyle='#020617'; ctx.fillRect(0,0,W,H);
-  // Site is 0..100 in both axes; map to canvas with a small inner margin.
-  const pad=14; const sx=v=>pad+(v/100)*(W-pad*2); const sy=v=>pad+(v/100)*(H-pad*2);
-  // Grid lines every 10 units for orientation.
+  const ctx=cv.getContext('2d'); const pxW=cv.width, pxH=cv.height;
+  ctx.fillStyle='#020617'; ctx.fillRect(0,0,pxW,pxH);
+  // Site dimensions come from the env when available; otherwise fall back to the
+  // dashboard's current W/H. Both axes use the same world→pixel scale.
+  const sw=+layout?.siteWidth || W, sh=+layout?.siteHeight || H;
+  const pad=14; const sx=v=>pad+(v/sw)*(pxW-pad*2); const sy=v=>pad+(v/sh)*(pxH-pad*2);
+  // Grid lines: 10 divisions across the site.
   ctx.strokeStyle='#1e293b'; ctx.lineWidth=1;
-  for(let g=0; g<=10; g++){
-    ctx.beginPath(); ctx.moveTo(sx(g*10), sy(0)); ctx.lineTo(sx(g*10), sy(100)); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(sx(0), sy(g*10)); ctx.lineTo(sx(100), sy(g*10)); ctx.stroke();
+  for(let i=0; i<=10; i++){
+    const gx=i*sw/10, gy=i*sh/10;
+    ctx.beginPath(); ctx.moveTo(sx(gx), sy(0)); ctx.lineTo(sx(gx), sy(sh)); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(sx(0), sy(gy)); ctx.lineTo(sx(sw), sy(gy)); ctx.stroke();
   }
   // Restricted zones — translucent red rectangles with a dashed border.
   (layout.restrictedZones||[]).forEach(z=>{
@@ -1245,9 +1868,12 @@ function drawEpisodePreview(layout){
     ctx.strokeStyle='#ef4444'; ctx.setLineDash([4,3]); ctx.lineWidth=1.5; ctx.strokeRect(x,y,w,h); ctx.setLineDash([]);
     if(z.id){ctx.fillStyle='#fecaca'; ctx.font='10px monospace'; ctx.fillText(z.id, x+3, y+11);}
   });
-  // Lifts — small gray dots.
-  ctx.fillStyle='#94a3b8';
-  (layout.lifts||[]).forEach(l=>{ctx.beginPath(); ctx.arc(sx(l.x), sy(l.y), 3, 0, Math.PI*2); ctx.fill();});
+  // Lifts — small gray dots with rated max radius preview.
+  (layout.lifts||[]).forEach(l=>{
+    const rated=+(l.ratedMaxRadius ?? ratedMaxRadiusForWeight(liftWeight(l, layout.defaultLiftWeightT), layout.craneCapacityCurve, layout.craneRadius ?? 18));
+    if(Number.isFinite(rated)&&rated>0){ctx.save();ctx.globalAlpha=.28;ctx.strokeStyle='#22d3ee';ctx.setLineDash([4,3]);ctx.beginPath();ctx.arc(sx(l.x), sy(l.y), Math.abs(sx(rated)-sx(0)), 0, Math.PI*2);ctx.stroke();ctx.restore();}
+    ctx.fillStyle='#94a3b8';ctx.beginPath(); ctx.arc(sx(l.x), sy(l.y), 3, 0, Math.PI*2); ctx.fill();
+  });
   // Cranes — colored dots with working-radius circle.
   const cr=+layout.craneRadius || 18;
   (layout.cranes||[]).forEach((c,i)=>{
@@ -1261,7 +1887,9 @@ function drawEpisodePreview(layout){
   // Header label.
   const lbl=$('trainPreviewLabel'); if(lbl){
     const nZ=(layout.restrictedZones||[]).length, nL=(layout.lifts||[]).length, nC=(layout.cranes||[]).length;
-    lbl.textContent=`ep ${layout.ep ?? '?'} · seed ${layout.seed ?? '?'} · ${nC}크레인 ${nL}양중 ${nZ}제한구역`;
+    const loads=(layout.lifts||[]).map(l=>liftWeight(l, layout.defaultLiftWeightT)).filter(Number.isFinite);
+    const loadInfo=loads.length?` · ${fmt(Math.min(...loads),1)}~${fmt(Math.max(...loads),1)}t`:'';
+    lbl.textContent=`ep ${layout.ep ?? '?'} · seed ${layout.seed ?? '?'} · ${nC}크레인 ${nL}양중${loadInfo} ${nZ}제한구역`;
   }
 }
 function renderTrainProgress(progressTotal){
@@ -1270,7 +1898,9 @@ function renderTrainProgress(progressTotal){
   const last=data[data.length-1]||{};
   const totalEp=last.totalEpisodes||progressTotal||data.length;
   $('tgEp').textContent=`${last.ep||data.length}/${totalEp}`;
-  $('tgProgress').textContent=`${fmt((last.ep||data.length)/Math.max(1,totalEp)*100,1)}%`;
+  const rawPct=(last.ep||data.length)/Math.max(1,totalEp)*100;
+  $('tgProgress').textContent=`${fmt(rawPct,1)}%`;
+  setTrainProgressBar(Math.min(99,rawPct),false);
   $('tgReward').textContent=fmt(last.reward,1);
   $('tgMakespan').textContent=fmt(last.makespan,1);
   const completed=data.filter(d=>d.done===d.total);
@@ -1282,7 +1912,7 @@ function renderTrainProgress(progressTotal){
   drawLineChart('trainRewardChart',[{label:`reward (${w}ep avg)`,points:smoothSeries(data,'reward',w),color:'#22c55e'}]);
   drawLineChart('trainMakespanChart',[{label:`makespan (${w}ep avg)`,points:smoothSeries(data,'makespan',w),color:'#38bdf8'}]);
   drawLineChart('trainInterChart',[{label:'soft',points:smoothSeries(data,'soft',w),color:'#f59e0b'},{label:'hardMask',points:smoothSeries(data,'hardMask',w),color:'#ef4444'},{label:'hardExecuted',points:smoothSeries(data,'hardExecuted',w),color:'#a78bfa'}],{minY:0});
-  drawLineChart('trainEffChart',[{label:'travel',points:smoothSeries(data,'travel',w),color:'#38bdf8'},{label:'setup',points:smoothSeries(data,'setup',w),color:'#fbbf24'},{label:'move',points:smoothSeries(data,'move',w),color:'#34d399'}],{minY:0});
+  drawLineChart('trainEffChart',[{label:'travel',points:smoothSeries(data,'travel',w),color:'#38bdf8'},{label:'setup',points:smoothSeries(data,'setup',w),color:'#fbbf24'},{label:'teardown',points:smoothSeries(data,'teardown',w),color:'#a78bfa'},{label:'move',points:smoothSeries(data,'move',w),color:'#34d399'}],{minY:0});
 }
 function curriculumLevelsPayload(){
   return [
@@ -1302,7 +1932,8 @@ async function launchCurriculumRun(){
     }
   }
   const payload = {
-    fixed_duration:base.fixed_duration, setup_time:base.setup_time, crane_radius:base.crane_radius, candidate_k:base.candidate_k,
+    fixed_duration:base.fixed_duration, setup_time:base.setup_time, teardown_time:base.teardown_time, crane_radius:base.crane_radius, lift_setup_inner_fraction:base.lift_setup_inner_fraction, lift_setup_area_rings:base.lift_setup_area_rings, lift_setup_area_angles:base.lift_setup_area_angles, default_lift_weight_t:base.default_lift_weight_t, lift_weight_min_t:base.lift_weight_min_t, lift_weight_max_t:base.lift_weight_max_t, crane_capacity_curve:base.crane_capacity_curve, candidate_k:base.candidate_k,
+    site_width:W, site_height:H,
     base_seed:base.base_seed, seed_runs:base.seed_runs,
     seen_seed_start:base.seen_seed_start, seen_seed_count:base.seen_seed_count,
     validation_seed_start:base.validation_seed_start, validation_seed_count:base.validation_seed_count,
@@ -1322,7 +1953,7 @@ async function launchCurriculumRun(){
     $('trainStatus').textContent = `커리큘럼 학습 시작: ${currentJobId} · ${sum}`;
     $('trainLog').textContent = data.job.command || '';
     if(trainPollTimer) clearInterval(trainPollTimer);
-    trainPollTimer = setInterval(pollTrainingStatus, 2000);
+    trainPollTimer = setInterval(pollTrainingStatus, 1000);
     await pollTrainingStatus();
   } catch(e){
     $('trainStatus').textContent = `커리큘럼 학습 시작 실패: ${e.message}. 서버로 열었는지 확인하세요.`;
@@ -1339,14 +1970,548 @@ async function pollTrainingStatus(){try{const sinceQ=`since=${trainProgress.leng
     if(j.latestLayout){drawEpisodePreview(j.latestLayout);}
     $('trainStatus').textContent=`${j.jobId} · ${j.running?'실행 중':'종료'} · exit=${j.exitCode??'-'} · 진행 ${trainProgress.length}/${(trainProgress[trainProgress.length-1]||{}).totalEpisodes||'?'} ep · 결과=${j.resultPath}`;
     $('trainLog').textContent=(j.logTail||[]).join('\n') || j.command || '';
-    if(!j.running){if(trainPollTimer){clearInterval(trainPollTimer);trainPollTimer=null;} if(j.resultExists){$('resultPath').value=j.resultPath; $('trainStatus').textContent += ' · 결과 경로를 불러오기 입력칸에 반영했습니다.';}}
+    if(!j.running){if(trainPollTimer){clearInterval(trainPollTimer);trainPollTimer=null;} if(j.resultExists){$('resultPath').value=j.resultPath; $('trainStatus').textContent += ' · 결과 경로를 불러오기 입력칸에 반영했습니다.';} if(j.exitCode===0 && j.resultExists && j.jobId && j.jobId!==_trainCompletionAnnouncedJobId){_trainCompletionAnnouncedJobId=j.jobId; notifyTrainedModelReady(j);}}
   }catch(e){$('trainStatus').textContent=`상태 확인 실패: ${e.message}`;}}
+async function notifyTrainedModelReady(j){try{const outdir=String(j.outdir||'').replace(/\\/g,'/').replace(/\/+$/,''); const expectedPath=outdir?`${outdir}/pytorch_mappo_model.pt`:''; await loadModelList(); if(!expectedPath || !_modelCache.some(m=>m.path===expectedPath)) return; const psel=$('planModelPath'); if(psel){psel.value=expectedPath; if(typeof updatePlanModelInfo==='function') updatePlanModelInfo();} setTrainProgressBar(100,true); alert(`강화학습 완료, 해당 모델 사용 가능!\n\n${expectedPath}`);}catch(e){console.warn('notifyTrainedModelReady failed',e);}}
 
 function mean(arr,key){const vals=arr.map(x=>+x[key]).filter(Number.isFinite); return vals.length?vals.reduce((a,b)=>a+b,0)/vals.length:NaN;}
 function smoothSeries(data,key,window=15){return data.map((d,i)=>{const a=data.slice(Math.max(0,i-window+1),i+1); return {ep:d.ep??i+1, value:mean(a,key), raw:+d[key]};}).filter(d=>Number.isFinite(d.value));}
 function drawLineChart(canvasId,series,opts={}){const cv=$(canvasId),ctx=cv.getContext('2d'),pad=34;ctx.clearRect(0,0,cv.width,cv.height);ctx.fillStyle='#020617';ctx.fillRect(0,0,cv.width,cv.height);ctx.strokeStyle='#1e293b';ctx.lineWidth=1;for(let i=0;i<=4;i++){const y=pad+(cv.height-pad*1.6-pad)*i/4;ctx.beginPath();ctx.moveTo(pad,y);ctx.lineTo(cv.width-pad/2,y);ctx.stroke();} const flat=series.flatMap(s=>s.points.map(p=>p.value)).filter(Number.isFinite); if(!flat.length){ctx.fillStyle='#94a3b8';ctx.fillText('learningCurve 데이터가 없습니다.',pad,cv.height/2);return;} const minY=opts.minY??Math.min(...flat), maxY=opts.maxY??Math.max(...flat), span=Math.max(1e-6,maxY-minY); const maxX=Math.max(1,...series.flatMap(s=>s.points.map(p=>p.ep||1))); const x=v=>pad+(v-1)/Math.max(1,maxX-1)*(cv.width-pad*1.5); const y=v=>cv.height-pad-(v-minY)/span*(cv.height-pad*1.8); ctx.fillStyle='#94a3b8';ctx.fillText(fmt(minY,1),4,cv.height-pad);ctx.fillText(fmt(maxY,1),4,pad);ctx.fillText(`ep 1-${maxX}`,cv.width-92,cv.height-8); series.forEach((s,idx)=>{ctx.strokeStyle=s.color||craneColor(idx);ctx.lineWidth=2;ctx.beginPath();s.points.forEach((p,i)=>{if(i===0)ctx.moveTo(x(p.ep),y(p.value));else ctx.lineTo(x(p.ep),y(p.value));});ctx.stroke();ctx.fillStyle=s.color||craneColor(idx);ctx.fillText(s.label,pad+idx*130,16);});}
-function downloadCurrentEventsCsv(){const ev=currentPolicyResult?.events||[]; if(!ev.length)return; const rows=[['craneId','liftId','start','finish','radiusCenterX','radiusCenterY','liftX','liftY','actualLiftRadius','craneRadius','softInterference','hardMask']]; ev.forEach(e=>rows.push([e.craneId,e.liftId,e.start,e.finish,e.radiusCenterX,e.radiusCenterY,e.liftX,e.liftY,e.actualLiftRadius,e.craneRadius??e.dangerRadius??'',e.softConflict||0,e.hardMask||0])); const csv=rows.map(r=>r.map(v=>`"${String(v??'').replaceAll('"','""')}"`).join(',')).join('\n'); const blob=new Blob([csv],{type:'text/csv'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='pytorch_mappo_events.csv';a.click();URL.revokeObjectURL(url);}
-window.addEventListener('load',()=>{['planCanvas','replayCanvas','arLayoutPreview'].forEach(id=>{const cv=$(id); if(cv) installSiteCanvasNav(cv);}); drawReplayFrame({},0); installPlanCanvasHandlers(); initPlanLayout(); syncAutoRewardLayoutInfo(); loadModelList(); updateInitModelUI(); _loadCraneTypes(); renderCraneTypes(); updateSeedRunsUI(); _refreshTrainRestrictedUI(); _renderAutoRewardHead(); ['trEpisodes','trBaseSeed','trValCount'].forEach(id=>{const el=$(id); if(el) el.addEventListener('input',()=>{if($('trEachEpisodeNew')?.checked) updateSeedRunsUI();});});});
+function downloadCurrentEventsCsv(){const ev=currentPolicyResult?.events||[]; if(!ev.length)return; const rows=[['craneId','liftId','start','finish','teardown','finalTeardown','travel','setup','duration','liftStart','liftFinish','finalTeardownStart','finalTeardownFinish','radiusCenterX','radiusCenterY','liftX','liftY','actualLiftRadius','ratedMaxRadius','loadWeightT','capacityAtActualT','capacityMarginT','craneRadius','softInterference','hardMask']]; ev.forEach(e=>rows.push([e.craneId,e.liftId,e.start,e.finish,e.teardown||0,e.finalTeardown||0,e.travel||0,e.setup||0,e.duration||0,e.liftStart??'',e.liftFinish??'',e.finalTeardownStart??'',e.finalTeardownFinish??'',e.radiusCenterX,e.radiusCenterY,e.liftX,e.liftY,e.actualLiftRadius,e.ratedMaxRadius??'',e.loadWeightT??'',e.capacityAtActualT??'',e.capacityMarginT??'',e.craneRadius??e.dangerRadius??'',e.softConflict||0,e.hardMask||0])); const csv=rows.map(r=>r.map(v=>`"${String(v??'').replaceAll('"','""')}"`).join(',')).join('\n'); const blob=new Blob([csv],{type:'text/csv'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='pytorch_mappo_events.csv';a.click();URL.revokeObjectURL(url);}
+window.addEventListener('load',()=>{['planCanvas','replayCanvas','arLayoutPreview','gameCanvas'].forEach(id=>{const cv=$(id); if(cv) installSiteCanvasNav(cv);}); renderCapacityCurveTable(); drawReplayFrame({},0); installPlanCanvasHandlers(); installTeardownTimeSync(); initPlanLayout(); syncAutoRewardLayoutInfo(); loadModelList(); updateInitModelUI(); _loadCraneTypes(); renderCraneTypes(); updateSeedRunsUI(); _refreshTrainRestrictedUI(); _renderAutoRewardHead(); ['trEpisodes','trBaseSeed','trValCount'].forEach(id=>{const el=$(id); if(el) el.addEventListener('input',()=>{if($('trEachEpisodeNew')?.checked) updateSeedRunsUI();});}); window.addEventListener('resize', ()=>{drawCapacityCurvePreview(); refreshPlanCapacityCurvePreview();});});
+
+// ============================================================================
+// Game tab (사람 풀이 / Bradley-Terry IRL data collection — Phase 1)
+// ============================================================================
+let gameScenarios = [];          // [{id,tier,name,description,...}]
+let gameState = null;            // server state snapshot
+let gameSelections = {};         // {crane_id: lift_id | '__idle__'}
+let gameSiteW = 100, gameSiteH = 100;
+
+async function loadGameScenarios(){
+  try{
+    const r = await fetch('/api/game/scenarios');
+    const data = await r.json();
+    if(!data.ok) throw new Error(data.message||'failed');
+    gameScenarios = data.scenarios || [];
+    renderGameScenarioList();
+  }catch(e){
+    const tb = document.querySelector('#gameScenarioTable tbody');
+    if(tb) tb.innerHTML = `<tr><td colspan="6" class="bad">시나리오 로드 실패: ${_escHtml(e.message)}</td></tr>`;
+  }
+}
+
+function renderGameScenarioList(){
+  const tier = $('gameTier')?.value || 'general';
+  // tier mapping: UI 'general' / 'expert' → scenarios with tutorial+standard / expert
+  const tierWhitelist = tier === 'expert' ? ['expert'] : ['tutorial','standard'];
+  const filtered = gameScenarios.filter(s => tierWhitelist.includes(s.tier));
+  const tb = document.querySelector('#gameScenarioTable tbody');
+  if(!tb) return;
+  if(!filtered.length){
+    tb.innerHTML = `<tr><td colspan="6" class="note">선택한 tier에 해당하는 시나리오가 없습니다.</td></tr>`;
+    return;
+  }
+  tb.innerHTML = filtered.map(s => `
+    <tr>
+      <td><code>${_escHtml(s.id)}</code></td>
+      <td>${_escHtml(s.tier_label||s.tier)}</td>
+      <td><b>${_escHtml(s.name)}</b><div class="note" style="font-size:11px;margin-top:2px">난이도 ${s.difficulty}</div></td>
+      <td>${s.num_cranes}C / ${s.num_lifts}L / ${s.num_restricted}RZ</td>
+      <td class="note" style="font-size:12px">${_escHtml(s.description)}</td>
+      <td><button class="good" style="width:auto;padding:7px 12px;font-size:12px" onclick="gameStart('${_escHtml(s.id)}')">시작</button></td>
+    </tr>
+  `).join('');
+}
+
+async function gameStart(scenarioId){
+  if(gameState && !confirm('진행 중인 세션이 있습니다. 새 세션을 시작하시겠습니까? (현재 진행은 사라집니다)')) return;
+  const tier = $('gameTier')?.value || 'general';
+  const nickname = ($('gameNickname')?.value || '').trim() || 'anon';
+  const role = ($('gameRole')?.value || '').trim();
+  try{
+    const r = await fetch('/api/game/session/start',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({scenario_id:scenarioId, tier, nickname, role})});
+    const data = await r.json();
+    if(!data.ok) throw new Error(data.message||'start failed');
+    gameState = data.state;
+    gameSelections = {};
+    gameSiteW = +data.state.site_width || 100;
+    gameSiteH = +data.state.site_height || 100;
+    // Sync global W/H so installSiteCanvasNav's wheel/pan math (which uses globals)
+    // stays consistent with the game canvas. All current scenarios are 100x100 so this
+    // is a no-op, but future scenarios may differ.
+    if(Math.abs(gameSiteW - W) > 1e-6) setSiteSize(gameSiteW);
+    $('gameScenarioHint').textContent = `${scenarioId} · tier=${tier} · 닉=${nickname}`;
+    $('gameSessionRoot').style.display = '';
+    $('gameResultRoot').style.display = 'none';
+    $('gameStatus').textContent = '세션 시작. 각 크레인에 양중을 할당하고 "다음 step 진행"을 누르세요.';
+    renderGame();
+    $('gameSessionRoot').scrollIntoView({behavior:'smooth'});
+  }catch(e){
+    alert('세션 시작 실패: ' + e.message);
+  }
+}
+
+async function gameStep(){
+  if(!gameState) return;
+  // require at least one non-idle selection
+  const anyAssigned = (gameState.cranes||[]).some(c => gameSelections[c.id] && gameSelections[c.id] !== '__idle__');
+  if(!anyAssigned){
+    $('gameStatus').textContent = '적어도 한 크레인에는 양중을 배정해야 합니다.';
+    return;
+  }
+  const decisions = {};
+  (gameState.cranes||[]).forEach(c => { decisions[c.id] = gameSelections[c.id] || null; });
+  try{
+    const r = await fetch('/api/game/session/step',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({session_id:gameState.session_id, decisions})});
+    const data = await r.json();
+    if(!data.ok) throw new Error(data.message||'step failed');
+    gameState = data.state;
+    gameSelections = {};
+    $('gameStatus').textContent = gameState.is_done ? '모든 양중 완료! 제출 버튼을 눌러 저장하세요.' : `step ${gameState.step} 진행 완료. 다음 step을 결정하세요.`;
+    renderGame();
+  }catch(e){
+    $('gameStatus').textContent = 'step 실패: ' + e.message;
+  }
+}
+
+async function gameUndo(){
+  if(!gameState) return;
+  try{
+    const r = await fetch('/api/game/session/undo',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({session_id:gameState.session_id})});
+    const data = await r.json();
+    if(!data.ok) throw new Error(data.message||'undo failed');
+    gameState = data.state;
+    gameSelections = {};
+    $('gameStatus').textContent = `Undo. 현재 step=${gameState.step}, 누적 undo=${gameState.undo_count}`;
+    renderGame();
+  }catch(e){
+    $('gameStatus').textContent = 'undo 실패: ' + e.message;
+  }
+}
+
+async function gameRestart(){
+  if(!gameState) return;
+  if(!confirm('현재 진행 상태를 모두 버리고 처음부터 다시 시작합니다.')) return;
+  try{
+    const r = await fetch('/api/game/session/restart',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({session_id:gameState.session_id})});
+    const data = await r.json();
+    if(!data.ok) throw new Error(data.message||'restart failed');
+    gameState = data.state;
+    gameSelections = {};
+    $('gameStatus').textContent = '처음으로 되돌아갔습니다.';
+    renderGame();
+  }catch(e){
+    $('gameStatus').textContent = 'restart 실패: ' + e.message;
+  }
+}
+
+async function gameDrop(){
+  if(!gameState) return;
+  if(!confirm('세션을 제출 없이 종료합니다. 현재 진행은 저장되지 않습니다.')) return;
+  try{
+    await fetch('/api/game/session/drop',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({session_id:gameState.session_id})});
+  }catch(e){}
+  gameState = null;
+  gameSelections = {};
+  $('gameSessionRoot').style.display = 'none';
+}
+
+async function gameSubmit(){
+  if(!gameState) return;
+  if(!gameState.is_done){
+    if(!confirm('아직 모든 양중이 완료되지 않았습니다. 그래도 제출하시겠습니까? (점수가 낮게 나옵니다)')) return;
+  }
+  try{
+    const r = await fetch('/api/game/session/submit',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({session_id:gameState.session_id})});
+    const data = await r.json();
+    if(!data.ok) throw new Error(data.message||'submit failed');
+    showGameResult(data);
+    gameState = null;
+    gameSelections = {};
+    $('gameSessionRoot').style.display = 'none';
+    // Refresh leaderboard so the user immediately sees their submission reflected.
+    loadGameLeaderboard();
+  }catch(e){
+    $('gameStatus').textContent = '제출 실패: ' + e.message;
+  }
+}
+
+let _gameLastSubmission = null;  // {scenario_id, tier, nickname, role, path, outcome, scorer_snapshot}
+
+function showGameResult(data){
+  const root = $('gameResultRoot');
+  root.style.display = '';
+  _gameLastSubmission = {
+    scenario_id: data.meta?.scenario_id,
+    tier: data.meta?.tier,
+    nickname: data.meta?.nickname,
+    role: data.meta?.role,
+    path: data.path,
+    outcome: data.outcome,
+    scorer_snapshot: data.scorer_snapshot,
+  };
+  $('gamePrefSection').style.display = '';
+  $('gamePrefCompare').innerHTML = '<div class="note">"AI 결과 생성"을 눌러 비교 baseline을 만드세요.</div>';
+  $('gamePrefDecisionRoot').style.display = 'none';
+  $('gamePrefStatus').textContent = '';
+  const o = data.outcome || {};
+  const raw = o.raw || {};
+  const snap = data.scorer_snapshot || {};
+  $('gameRDone').textContent = `${o.done ?? '-'}/${o.total ?? '-'}`;
+  $('gameRMakespan').textContent = (o.makespan != null) ? (+o.makespan).toFixed(1) : '-';
+  $('gameRSoft').textContent = raw.soft_interference_count ?? '-';
+  $('gameRScore').textContent = (snap.totalScore != null) ? (+snap.totalScore).toFixed(1) : '-';
+  $('gameRGrade').textContent = snap.grade || '-';
+  const cats = snap.categories || {};
+  const catLabels = {completion:'완료', makespan:'Makespan', softInterference:'soft 간섭', jobBalance:'부하 균형', timeBalance:'시간 균형'};
+  $('gameResultCats').innerHTML = Object.keys(cats).map(k => {
+    const c = cats[k];
+    const v = Math.max(0, Math.min(100, +c.score || 0));
+    return `<div class="game-cat-bar"><div class="cat-name">${catLabels[k]||k}</div><div class="cat-track"><div class="cat-fill" style="width:${v}%"></div></div><div class="cat-val">${v.toFixed(1)} / 가중 ${c.weight}</div></div><div class="note" style="font-size:11px;margin:-2px 0 6px 130px">${_escHtml(c.detail||'')}</div>`;
+  }).join('');
+  const meta = data.meta || {};
+  $('gameResultMeta').innerHTML = `저장 경로: <code>${_escHtml(data.path||'-')}</code> · play_seconds=${meta.play_seconds} · undo=${meta.undo_count}`;
+  root.scrollIntoView({behavior:'smooth'});
+}
+
+function hideGameResult(){
+  $('gameResultRoot').style.display = 'none';
+  $('gamePrefSection').style.display = 'none';
+  _gameLastSubmission = null;
+  _gameLastBaseline = null;
+}
+
+let _gameLastBaseline = null;  // {policy, outcome, score}
+
+async function loadGameBaseline(){
+  if(!_gameLastSubmission){ alert('먼저 시나리오를 풀고 제출하세요.'); return; }
+  const policy = $('gamePrefAiPolicy')?.value || 'nearest';
+  $('gamePrefCompare').innerHTML = '<div class="note">AI 결과 생성 중...</div>';
+  try{
+    const r = await fetch('/api/game/baseline/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({scenario_id: _gameLastSubmission.scenario_id, policy})});
+    const data = await r.json();
+    if(!data.ok) throw new Error(data.message||'failed');
+    _gameLastBaseline = {policy: data.policy, outcome: data.outcome, score: data.score};
+    renderGamePrefCompare(_gameLastSubmission, _gameLastBaseline);
+    $('gamePrefDecisionRoot').style.display = '';
+  }catch(e){
+    $('gamePrefCompare').innerHTML = `<div class="bad">AI 결과 생성 실패: ${_escHtml(e.message)}</div>`;
+  }
+}
+
+function renderGamePrefCompare(human, ai){
+  const ho = human.outcome || {}, hr = ho.raw || {}, hs = human.scorer_snapshot || {};
+  const ao = ai.outcome || {}, asc = ai.score || {};
+  const fmt = v => v==null ? '-' : (typeof v === 'number' ? (Math.round(v*10)/10) : v);
+  const row = (label, lv, rv, opts={}) => {
+    const cmp = (lv!=null && rv!=null && typeof lv==='number' && typeof rv==='number') ?
+      (opts.higherIsBetter !== false ? (lv > rv ? 'win' : (lv < rv ? 'lose' : '')) :
+                                       (lv < rv ? 'win' : (lv > rv ? 'lose' : '')))
+      : '';
+    const color = cmp==='win'?'#22c55e':(cmp==='lose'?'#fbbf24':'');
+    return `<tr><td>${label}</td>
+      <td style="color:${color || 'inherit'};font-weight:${cmp==='win'?700:400}">${fmt(lv)}</td>
+      <td>${fmt(rv)}</td></tr>`;
+  };
+  const aiCats = asc.categories || {};
+  const labels = {completion:'완료', makespan:'Makespan', softInterference:'soft 간섭', jobBalance:'부하 균형', timeBalance:'시간 균형'};
+  const catRows = Object.keys(hs.categories || {}).map(k => {
+    return row(`└ ${labels[k]||k}`, (hs.categories[k]||{}).score, (aiCats[k]||{}).score);
+  }).join('');
+  $('gamePrefCompare').innerHTML = `
+    <table style="margin-top:6px">
+      <thead><tr><th>지표</th><th>내 결과 (${_escHtml(human.nickname||'human')})</th><th>AI (${_escHtml(ai.policy)})</th></tr></thead>
+      <tbody>
+        ${row('완료', ho.done, ao.done)}
+        ${row('Makespan (낮을수록 좋음)', ho.makespan, ao.makespan, {higherIsBetter:false})}
+        ${row('soft 간섭 (낮을수록 좋음)', hr.soft_interference_count, ao.softInter, {higherIsBetter:false})}
+        ${row('제한구역 실행 (낮을수록 좋음)', hr.restricted_executed, ao.restrictedExecuted, {higherIsBetter:false})}
+        ${row('사후 가중합 점수', hs.totalScore, asc.totalScore)}
+        ${row('등급', hs.grade, asc.grade)}
+        ${catRows}
+      </tbody>
+    </table>
+    <p class="note" style="font-size:11px;margin-top:6px">초록 = 해당 열이 더 좋음 (방향 보정 후). 점수가 비슷하더라도 카테고리별 trade-off가 다를 수 있으니 본인 판단으로 선호를 표시하세요.</p>
+  `;
+}
+
+async function submitPreference(chosen){
+  if(!_gameLastSubmission || !_gameLastBaseline){ alert('AI 결과를 먼저 생성하세요.'); return; }
+  const reason = $('gamePrefReason')?.value || '';
+  $('gamePrefStatus').textContent = '저장 중...';
+  try{
+    const payload = {
+      chosen,
+      scenario_id: _gameLastSubmission.scenario_id,
+      tier: _gameLastSubmission.tier,
+      nickname: _gameLastSubmission.nickname,
+      role: _gameLastSubmission.role,
+      human_play_path: _gameLastSubmission.path,
+      ai_baseline: {
+        policy: _gameLastBaseline.policy,
+        outcome: _gameLastBaseline.outcome,
+        score: _gameLastBaseline.score,
+      },
+      reason,
+    };
+    const r = await fetch('/api/game/preference/submit',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+    const data = await r.json();
+    if(!data.ok) throw new Error(data.message||'failed');
+    $('gamePrefStatus').innerHTML = `<span style="color:#22c55e">선호 저장 완료</span> · 경로 <code>${_escHtml(data.path)}</code>`;
+  }catch(e){
+    $('gamePrefStatus').textContent = '저장 실패: ' + e.message;
+  }
+}
+
+async function runIrl(){
+  const tier = $('irlTier')?.value || '';
+  const labeler = $('irlLabeler')?.value || 'human_wins';
+  const bootstrap = +($('irlBootstrap')?.value || 200);
+  const l2 = +($('irlL2')?.value || 1.0);
+  $('irlStatus').textContent = '실행 중...';
+  try{
+    const r = await fetch('/api/game/irl/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({tier: tier||null, labeler, bootstrap, l2})});
+    const data = await r.json();
+    if(!data.ok) throw new Error(data.message||'failed');
+    renderIrl(data.prior, data.path);
+    $('irlStatus').textContent = `저장됨: ${data.path}`;
+  }catch(e){
+    $('irlStatus').textContent = '실패: ' + e.message;
+  }
+}
+
+async function loadLatestIrl(){
+  $('irlStatus').textContent = '로딩...';
+  try{
+    const r = await fetch('/api/game/irl/latest');
+    const data = await r.json();
+    if(!data.ok) throw new Error(data.message||'failed');
+    if(!data.prior){
+      $('irlResult').innerHTML = '<div class="note">저장된 prior가 없습니다. "IRL 추정 실행"으로 첫 prior를 만드세요.</div>';
+      $('irlStatus').textContent = '결과 없음';
+      return;
+    }
+    renderIrl(data.prior, data.path);
+    $('irlStatus').textContent = `최신: ${data.path}`;
+  }catch(e){
+    $('irlStatus').textContent = '실패: ' + e.message;
+  }
+}
+
+function renderIrl(prior, path){
+  const host = $('irlResult'); if(!host) return;
+  const names = prior.feature_names || ['completion','makespan','softInterference','jobBalance','timeBalance'];
+  const labels = {completion:'완료', makespan:'Makespan', softInterference:'soft 간섭', jobBalance:'부하 균형', timeBalance:'시간 균형'};
+  const ws = prior.weights || {};
+  const std = prior.weight_std || {};
+  const lo = prior.weight_ci_low || {};
+  const hi = prior.weight_ci_high || {};
+  const defs = prior.scorer_default_weights || {};
+  const maxW = Math.max(50, ...names.map(n => +ws[n] || 0));
+  const rows = names.map(n => {
+    const w = +ws[n] || 0;
+    const wpct = (w / maxW * 100).toFixed(0);
+    const dpct = ((+defs[n] || 0) / maxW * 100).toFixed(0);
+    return `<div class="game-cat-bar">
+      <div class="cat-name">${labels[n]||n}</div>
+      <div class="cat-track" style="position:relative">
+        <div class="cat-fill" style="width:${wpct}%"></div>
+        <div title="현재 시스템 기본값 ${defs[n]||0}" style="position:absolute;top:0;left:${dpct}%;width:2px;height:100%;background:#fbbf24"></div>
+      </div>
+      <div class="cat-val">w=${w.toFixed(1)} ±${(+std[n]||0).toFixed(1)} <span class="note" style="font-size:11px">[${(+lo[n]||0).toFixed(1)}, ${(+hi[n]||0).toFixed(1)}]</span></div>
+    </div>`;
+  }).join('');
+  const perScen = Object.entries(prior.per_scenario||{}).map(([s,c])=>`${s}: H${c.human}/B${c.baseline}`).join(' · ');
+  host.innerHTML = `
+    <div class="note" style="font-size:12px">저장 경로: <code>${_escHtml(path||'-')}</code><br>
+    labeler=${_escHtml(prior.labeler)} · tier=${_escHtml(prior.tier_filter||'all')} · n_pairs=${prior.n_pairs} · n_human=${prior.n_human} · n_baseline=${prior.n_baseline} · bootstrap=${prior.bootstrap_iters} · L2=${prior.l2}</div>
+    <div style="margin-top:10px">${rows}</div>
+    <div class="note" style="font-size:11px;margin-top:6px">노란 세로선 = 현재 시스템 기본 가중치, 파란 막대 = IRL 추정 가중치. 시나리오별 페어 카운트: ${_escHtml(perScen)}</div>
+  `;
+}
+
+async function loadGameLeaderboard(){
+  const st = $('gameLeaderStatus'); const host = $('gameLeaderHost');
+  if(st) st.textContent = '로딩 중...';
+  try{
+    const r = await fetch('/api/game/leaderboard');
+    const data = await r.json();
+    if(!data.ok) throw new Error(data.message||'failed');
+    renderGameLeaderboard(data.leaderboard||[]);
+    if(st) st.textContent = `${data.leaderboard.length}개 시나리오·tier 묶음`;
+  }catch(e){
+    if(host) host.innerHTML = `<div class="bad">로드 실패: ${_escHtml(e.message)}</div>`;
+    if(st) st.textContent = '로드 실패';
+  }
+}
+
+function renderGameLeaderboard(entries){
+  const host = $('gameLeaderHost'); if(!host) return;
+  if(!entries.length){
+    host.innerHTML = '<div class="note">아직 제출된 plays가 없습니다. 시나리오를 시작해 첫 데이터를 만들어 보세요.</div>';
+    return;
+  }
+  const tierLabel = t => ({tutorial:'튜토리얼', standard:'표준', expert:'전문가', general:'일반인'}[t] || t);
+  const items = entries.map(s => {
+    const hist = s.score_histogram || [];
+    const maxH = Math.max(1, ...hist);
+    const histBars = hist.map((h, i) => {
+      const pct = (h / maxH * 100).toFixed(0);
+      // Single accent color so the bins read as one distribution, not 10 categories.
+      // Empty bins stay dim so the shape pops.
+      return `<div title="${i*10}-${(i+1)*10}점: ${h}명" style="flex:1;height:${pct}%;background:${h?'#38bdf8':'#1e293b'};border-radius:2px 2px 0 0;min-height:1px"></div>`;
+    }).join('');
+    const gradeStr = Object.entries(s.grade_dist||{}).sort().map(([g,n])=>`${g}:${n}`).join(' · ') || '-';
+    const recent = (s.recent || []).map(p => {
+      const score = (p.totalScore!=null) ? (+p.totalScore).toFixed(1) : '-';
+      const grade = p.grade || '-';
+      const done = `${p.done ?? '-'}/${p.total ?? '-'}`;
+      return `<tr><td>${_escHtml(p.nickname||'-')}</td><td>${_escHtml(p.submitted_at||'-')}</td><td>${score} <span class="note">(${grade})</span></td><td>${done}</td><td>${p.makespan!=null?(+p.makespan).toFixed(1):'-'}</td><td>${p.undo_count ?? 0}</td></tr>`;
+    }).join('') || '<tr><td colspan="6" class="note">recent plays 없음</td></tr>';
+    return `
+      <div class="game-section">
+        <div class="row" style="flex-wrap:wrap;gap:14px;align-items:flex-start">
+          <div style="flex:1;min-width:240px">
+            <h3 style="margin:0">${_escHtml(s.scenario_id)} <span class="note" style="font-size:11px">[${tierLabel(s.tier)}]</span></h3>
+            <div class="note" style="font-size:12px;margin-top:4px">
+              제출 ${s.n_plays}건 · 완료율 ${(s.completion_rate*100).toFixed(0)}% · makespan 평균 ${s.makespan_avg ?? '-'}<br>
+              점수 min/median/avg/max = ${s.score_min ?? '-'} / ${s.score_median ?? '-'} / ${s.score_avg ?? '-'} / ${s.score_max ?? '-'}<br>
+              등급 분포: ${gradeStr}
+            </div>
+          </div>
+          <div style="flex:0 0 220px">
+            <div class="note" style="font-size:11px">점수 히스토그램 (10점 간격)</div>
+            <div style="height:48px;display:flex;align-items:flex-end;gap:2px;border-bottom:1px solid #334155;padding:0 2px">${histBars}</div>
+          </div>
+        </div>
+        <details style="margin-top:8px"><summary class="note" style="cursor:pointer;font-size:12px">최근 plays 5개</summary>
+          <table style="margin-top:6px"><thead><tr><th>닉네임</th><th>제출시각</th><th>점수</th><th>완료</th><th>makespan</th><th>undo</th></tr></thead><tbody>${recent}</tbody></table>
+        </details>
+      </div>
+    `;
+  }).join('');
+  host.innerHTML = items;
+}
+
+function renderGame(){
+  if(!gameState){ return; }
+  // HUD
+  const r = gameState.raw_counters || {};
+  $('gameMDone').textContent = `${r.done ?? '-'}/${r.total ?? '-'}`;
+  $('gameMMakespan').textContent = (r.makespan != null) ? (+r.makespan).toFixed(1) : '-';
+  $('gameMSoft').textContent = r.soft_interference_count ?? '-';
+  const jb = r.job_balance_min_max || [0,0]; $('gameMJobBal').textContent = `${jb[0]} / ${jb[1]}`;
+  const tb = r.time_balance_min_max || [0,0]; $('gameMTimeBal').textContent = `${(+tb[0]).toFixed(1)} / ${(+tb[1]).toFixed(1)}`;
+  $('gameMStep').textContent = `${gameState.step ?? 0} / undo ${gameState.undo_count ?? 0}`;
+  const submitBtn = $('gameSubmitBtn');
+  if(submitBtn) submitBtn.textContent = gameState.is_done ? '제출 (완료)' : `제출 (남은 양중 ${(gameState.raw_counters.total||0) - (gameState.raw_counters.done||0)}건 — 확인 필요)`;
+  // crane decision cards
+  const cands = gameState.candidates_by_crane || {};
+  const cardsHost = $('gameCraneCards');
+  cardsHost.innerHTML = (gameState.cranes||[]).map((c, idx) => {
+    const list = cands[c.id] || [];
+    const selected = gameSelections[c.id];
+    const cardHtml = list.map(o => {
+      const isSel = selected === o.lift_id;
+      const cls = 'game-cand-btn' + (o.soft_conflict>0?' soft':'') + (isSel?' selected':'');
+      const ratedStr = (o.rated_capacity_t != null)
+        ? ` · 정격 ${(+o.rated_capacity_t).toFixed(1)}t (여유 ${(+o.rated_margin_t).toFixed(1)}t)`
+        : '';
+      const softTag = o.soft_conflict>0 ? `<span class="game-cand-meta warn">soft ${o.soft_conflict}</span>` : '';
+      return `<button class="${cls}" onclick="gamePick('${_escHtml(c.id)}','${_escHtml(o.lift_id)}')">
+        <b>${_escHtml(o.lift_id)}</b> ${o.weight_t}t
+        <span class="game-cand-meta">완료시각 ${(+o.finish).toFixed(1)} · 이동 ${(+o.move).toFixed(1)}${ratedStr}</span>
+        ${softTag}
+      </button>`;
+    }).join('');
+    const idleSel = selected === '__idle__';
+    const idleBtn = `<button class="game-cand-btn idle${idleSel?' selected':''}" onclick="gamePick('${_escHtml(c.id)}','__idle__')">이번 step idle<span class="game-cand-meta">크레인 ${_escHtml(c.id)}을 이번 step 쉬게 함</span></button>`;
+    return `
+      <div class="game-crane-card" style="border-left:4px solid ${craneColor(idx)}">
+        <h3>크레인 ${_escHtml(c.id)} <span class="note" style="font-size:11px">setup (${c.setup_x}, ${c.setup_y}) · 완료시각 ${c.available} · 누적 ${c.jobs}건</span></h3>
+        <div class="game-cands">
+          ${list.length ? cardHtml : '<div class="note" style="font-size:12px">남은 양중 없음</div>'}
+          ${idleBtn}
+        </div>
+      </div>
+    `;
+  }).join('');
+  drawGameCanvas();
+}
+
+function gamePick(craneId, liftId){
+  if(!gameState) return;
+  // toggle: clicking same selection clears it
+  if(gameSelections[craneId] === liftId){
+    delete gameSelections[craneId];
+  }else{
+    // remove this lift from any other crane's selection (uniqueness)
+    if(liftId !== '__idle__'){
+      Object.keys(gameSelections).forEach(k => { if(gameSelections[k] === liftId) delete gameSelections[k]; });
+    }
+    gameSelections[craneId] = liftId;
+  }
+  renderGame();
+}
+
+function drawGameCanvas(){
+  const cv = $('gameCanvas'); if(!cv || !gameState) return;
+  const ctx = cv.getContext('2d');
+  ctx.clearRect(0,0,cv.width,cv.height);
+  ctx.fillStyle = '#020617'; ctx.fillRect(0,0,cv.width,cv.height);
+  // grid + world transform — match the shared sx/sy convention (origin at site center,
+  // uniform pan/zoom in world units) so installSiteCanvasNav's wheel/pan handlers
+  // affect this canvas the same way as planCanvas/replayCanvas.
+  ctx.strokeStyle = '#1e293b'; ctx.lineWidth = 1;
+  const W = gameSiteW, H = gameSiteH;
+  const v = (cv._view = cv._view || {scale:1, panX:0, panY:0});
+  const s = Math.min(cv.width, cv.height) / W * v.scale;
+  const sxw = x => cv.width/2 + (x - W/2 - v.panX) * s;
+  const syw = y => cv.height/2 + (y - H/2 - v.panY) * s;
+  for(let g=0; g<=W+1e-6; g+=10){
+    ctx.beginPath(); ctx.moveTo(sxw(g),syw(0)); ctx.lineTo(sxw(g),syw(H)); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(sxw(0),syw(g)); ctx.lineTo(sxw(W),syw(g)); ctx.stroke();
+  }
+  // restricted zones
+  (gameState.restricted_zones||[]).forEach(z => {
+    ctx.fillStyle = 'rgba(239,68,68,0.18)';
+    ctx.strokeStyle = '#b91c1c';
+    const x1=sxw(Math.min(z.x1,z.x2)), y1=syw(Math.min(z.y1,z.y2)), x2=sxw(Math.max(z.x1,z.x2)), y2=syw(Math.max(z.y1,z.y2));
+    ctx.fillRect(x1,y1,x2-x1,y2-y1);
+    ctx.strokeRect(x1,y1,x2-x1,y2-y1);
+    ctx.fillStyle = '#fca5a5'; ctx.fillText(z.id||'RZ', x1+4, y1+12);
+  });
+  // lifts
+  (gameState.lifts||[]).forEach(l => {
+    const isSel = Object.values(gameSelections).includes(l.id);
+    ctx.beginPath();
+    ctx.arc(sxw(l.x), syw(l.y), isSel?9:6, 0, Math.PI*2);
+    ctx.fillStyle = l.done ? '#475569' : (isSel ? '#22c55e' : '#f59e0b');
+    ctx.fill();
+    if(isSel){ ctx.strokeStyle = '#86efac'; ctx.lineWidth = 2; ctx.stroke(); ctx.lineWidth=1; }
+    ctx.fillStyle = l.done ? '#94a3b8' : '#e5e7eb';
+    ctx.fillText(`${l.id} ${(+l.weight_t).toFixed(0)}t`, sxw(l.x)+8, syw(l.y)-6);
+  });
+  // cranes (use current setup_x/setup_y so movement is visible across steps)
+  (gameState.cranes||[]).forEach((c, idx) => {
+    ctx.fillStyle = craneColor(idx);
+    ctx.fillRect(sxw(c.setup_x)-8, syw(c.setup_y)-8, 16, 16);
+    ctx.fillStyle = '#e5e7eb';
+    ctx.fillText(c.id, sxw(c.setup_x)+10, syw(c.setup_y)+4);
+    // assigned lift line preview
+    const liftId = gameSelections[c.id];
+    if(liftId && liftId !== '__idle__'){
+      const lift = (gameState.lifts||[]).find(l => l.id === liftId);
+      if(lift){
+        ctx.strokeStyle = '#22c55e'; ctx.setLineDash([4,3]);
+        ctx.beginPath(); ctx.moveTo(sxw(c.setup_x), syw(c.setup_y)); ctx.lineTo(sxw(lift.x), syw(lift.y)); ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    }
+  });
+}
+
 </script>
 </body>
 </html>

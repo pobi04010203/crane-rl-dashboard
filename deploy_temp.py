@@ -1,10 +1,11 @@
 import subprocess, sys
 from pathlib import Path
-from _deploy_common import kill_old_pids, start_http_server, wait_for_url
+from _deploy_common import kill_old_pids, require_public_tunnel_opt_in, start_http_server, wait_for_url
 
 ROOT = Path(__file__).resolve().parent
 LT_PID_FILE = '/tmp/crane_lt.pid'
 
+require_public_tunnel_opt_in()
 kill_old_pids(['/tmp/crane_http.pid', LT_PID_FILE])
 server = start_http_server(ROOT)
 lt = subprocess.Popen(

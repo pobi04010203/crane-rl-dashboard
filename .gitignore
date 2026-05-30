@@ -8,3 +8,9 @@ codex_server.log
 .claude/
 python_mappo/dashboard_runs/
 python_mappo/auto_reward_runs/
+server.log
+# Human-play data and IRL artifacts (runtime outputs, regenerated locally)
+human_plays/
+human_preferences/
+irl_priors/
+python_mappo/irl_priors/

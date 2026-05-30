@@ -3,7 +3,29 @@ num_cranes: 3
 num_lifts: 24
 fixed_duration: 25.0
 setup_time: 10.0
+teardown_time: 5.0
 crane_radius: 18.0
+# setup 후보로 사용할 양중물 허용반경 디스크의 비율입니다.
+# 0.85 = 최대 허용반경 테두리보다 안쪽 85% 반경의 면적에서 setup 후보를 선택.
+lift_setup_inner_fraction: 0.85
+# setup 후보는 양중물별 허용반경 원의 둘레뿐 아니라 내부 면적까지 동심 링으로 샘플링합니다.
+# rings/angles 값이 클수록 내부 후보가 촘촘해지지만 학습/계획 계산량도 늘어납니다.
+lift_setup_area_rings: 4
+lift_setup_area_angles: 16
+default_lift_weight_t: 15.0
+lift_weight_min_t: 5.0
+lift_weight_max_t: 30.0
+# 50t급 단일 크레인 타입의 정격하중 곡선 예시입니다.
+# 실제 현장/장비 제조사 chart 값으로 교체해서 사용하세요.
+# 각 점은 {radius: 작업반경(m), capacityT: 해당 반경 정격하중(t)} 입니다.
+crane_capacity_curve:
+  - {radius: 3.0, capacityT: 50.0}
+  - {radius: 5.0, capacityT: 45.0}
+  - {radius: 8.0, capacityT: 32.0}
+  - {radius: 10.0, capacityT: 25.0}
+  - {radius: 12.0, capacityT: 20.0}
+  - {radius: 15.0, capacityT: 14.0}
+  - {radius: 18.0, capacityT: 10.0}
 candidate_k: 5
 max_steps: 220
 base_seed: 101

@@ -50,6 +50,7 @@ def main():
                 'seenHardExecuted': m_seen.get('hardExecuted'),
                 'seenHardMask': m_seen.get('hardMask'),
                 'seenMove': m_seen.get('move'),
+                'seenTeardown': m_seen.get('teardown'),
                 'unseenMakespan': m_unseen.get('makespan'),
                 'unseenNearestMakespan': n_unseen.get('makespan'),
                 'unseenImproveVsNearestPct': pct_improve(n_unseen.get('makespan', 0), m_unseen.get('makespan', 0)) if n_unseen.get('makespan') else None,
@@ -57,6 +58,7 @@ def main():
                 'unseenHardExecuted': m_unseen.get('hardExecuted'),
                 'unseenHardMask': m_unseen.get('hardMask'),
                 'unseenMove': m_unseen.get('move'),
+                'unseenTeardown': m_unseen.get('teardown'),
             }
             rows.append(row)
             (outroot / 'reward_sweep_summary.json').write_text(json.dumps(rows, ensure_ascii=False, indent=2), encoding='utf-8')

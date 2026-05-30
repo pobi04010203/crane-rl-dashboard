@@ -77,6 +77,7 @@ def main():
                         'softUnseen': um.get('soft'),
                         'moveUnseen': um.get('move'),
                         'setupUnseen': um.get('setup'),
+                        'teardownUnseen': um.get('teardown'),
                     }
                     rows.append(row)
                     rows_sorted = sorted(rows, key=lambda r: (-(r.get('unseenImproveVsNearestPct') or -999), r.get('unseenMAPPO') or 999999))

@@ -2,7 +2,7 @@ from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from collections import deque
 from pathlib import Path
 from typing import Dict, Tuple
-import os, sys, json, time, subprocess, threading, urllib.parse
+import os, sys, json, time, subprocess, threading, urllib.parse, hmac
 import yaml
 
 ROOT = Path(__file__).resolve().parent
@@ -15,6 +15,25 @@ LATEST_AUTO_REWARD_JOB_ID = None
 # a 2000-episode curriculum still fits in memory. Older entries are evicted from the
 # deque but progressTotal keeps counting, so the dashboard's "ep N/M" display stays right.
 PROGRESS_RETAIN = 2000
+DASHBOARD_TOKEN = os.environ.get('CRANE_DASHBOARD_TOKEN', '').strip()
+ALLOWED_STATIC_PATHS = {'/', '/index.html'}
+
+
+def _host_name(host_header: str) -> str:
+    host = (host_header or '').split(',', 1)[0].strip().lower()
+    if host.startswith('['):
+        end = host.find(']')
+        return host[1:end] if end >= 0 else host.strip('[]')
+    return host.split(':', 1)[0]
+
+
+def _is_loopback_name(name: str) -> bool:
+    return name in ('localhost', '127.0.0.1', '::1') or name.startswith('127.')
+
+
+def _is_loopback_client(addr) -> bool:
+    host = addr[0] if addr else ''
+    return _is_loopback_name(str(host).lower())
 
 def _send_json(handler, obj, status=200):
     data = json.dumps(obj, ensure_ascii=False, indent=2).encode('utf-8')
@@ -33,6 +52,24 @@ def _write_yaml(path, data):
         yaml.safe_dump(data, f, allow_unicode=True, sort_keys=False)
 
 _REWARD_KEYS = ('r_single','r_all','r_same','p_idle','p_inter_soft','p_time','p_move')
+_MODEL_PLAN_CONFIG_KEYS = (
+    'candidate_k',
+    'max_steps',
+    'fixed_duration',
+    'setup_time',
+    'teardown_time',
+    'crane_radius',
+    'lift_setup_inner_fraction',
+    'lift_setup_area_rings',
+    'lift_setup_area_angles',
+    'default_lift_weight_t',
+    'lift_weight_min_t',
+    'lift_weight_max_t',
+    'crane_capacity_curve',
+    'site_width',
+    'site_height',
+)
+_MODEL_PLAN_INT_KEYS = {'candidate_k', 'max_steps', 'lift_setup_area_rings', 'lift_setup_area_angles'}
 
 
 def _apply_crane_types_to_cfg(cfg: dict, payload: dict):
@@ -120,6 +157,63 @@ def _apply_restricted_zones_to_cfg(cfg: dict, payload: dict):
             cfg['restricted_random'] = block
 
 
+def _coerce_capacity_curve(raw_curve):
+    if raw_curve in (None, ''):
+        return None
+    if isinstance(raw_curve, str):
+        text = raw_curve.strip()
+        if not text:
+            return None
+        try:
+            raw_curve = json.loads(text)
+        except Exception:
+            rows = []
+            for line in text.replace(';', '\n').splitlines():
+                parts = [p.strip() for p in line.split(',') if p.strip()]
+                if len(parts) >= 2:
+                    rows.append({'radius': parts[0], 'capacityT': parts[1]})
+            raw_curve = rows
+    if not isinstance(raw_curve, list):
+        return None
+    cleaned = []
+    for p in raw_curve:
+        try:
+            if isinstance(p, dict):
+                radius = float(p.get('radius', p.get('r')))
+                capacity = float(p.get('capacityT', p.get('capacity_t', p.get('capacity', p.get('loadT')))))
+            else:
+                radius = float(p[0])
+                capacity = float(p[1])
+        except (TypeError, ValueError, IndexError):
+            continue
+        if radius >= 0 and capacity >= 0:
+            cleaned.append({'radius': radius, 'capacityT': capacity})
+    cleaned.sort(key=lambda x: x['radius'])
+    return cleaned or None
+
+
+def _apply_lift_load_config_to_cfg(cfg: dict, payload: dict):
+    aliases = {
+        'default_lift_weight_t': ('default_lift_weight_t', 'default_lift_weight', 'lift_weight_t', 'defaultLiftWeightT'),
+        'lift_weight_min_t': ('lift_weight_min_t', 'lift_weight_min', 'liftWeightMinT'),
+        'lift_weight_max_t': ('lift_weight_max_t', 'lift_weight_max', 'liftWeightMaxT'),
+    }
+    for dst, srcs in aliases.items():
+        for src in srcs:
+            if src in payload and payload[src] not in (None, ''):
+                try:
+                    cfg[dst] = max(0.0, min(50.0, float(payload[src])))
+                except (TypeError, ValueError):
+                    pass
+                break
+    raw_curve = payload.get('crane_capacity_curve')
+    if raw_curve is None:
+        raw_curve = payload.get('rated_load_curve', payload.get('ratedLoadCurve'))
+    curve = _coerce_capacity_curve(raw_curve)
+    if curve:
+        cfg['crane_capacity_curve'] = curve
+
+
 def _coerce_crane_types(model_stats: dict):
     """Pull crane type list out of a modelStats dict, handling both new (craneTypes list) and legacy (craneType single string) schemas."""
     if not model_stats:
@@ -130,6 +224,36 @@ def _coerce_crane_types(model_stats: dict):
     if legacy:
         return [str(legacy)]
     return None
+
+
+def _copy_model_plan_config(meta: dict, cfg: dict):
+    if not isinstance(cfg, dict):
+        return
+    for key in _MODEL_PLAN_CONFIG_KEYS:
+        if key in cfg and cfg.get(key) is not None:
+            meta[key] = cfg.get(key)
+    if 'teardown_time' not in meta and 'fixed_duration' in meta:
+        meta['teardown_time'] = 0.0
+
+
+def _apply_model_plan_config(cfg: dict, model_cfg: dict):
+    if not isinstance(model_cfg, dict):
+        return
+    for key in _MODEL_PLAN_CONFIG_KEYS:
+        val = model_cfg.get(key)
+        if val in (None, ''):
+            continue
+        if key == 'crane_capacity_curve':
+            curve = _coerce_capacity_curve(val)
+            if curve:
+                cfg[key] = curve
+        else:
+            try:
+                cfg[key] = int(val) if key in _MODEL_PLAN_INT_KEYS else float(val)
+            except (TypeError, ValueError):
+                continue
+    if 'teardown_time' not in model_cfg and model_cfg.get('fixed_duration') is not None:
+        cfg['teardown_time'] = 0.0
 
 
 def _extract_model_meta(pt_path: Path):
@@ -144,6 +268,7 @@ def _extract_model_meta(pt_path: Path):
             meta['candidate_k'] = cfg.get('candidate_k')
             meta['crane_radius'] = cfg.get('crane_radius')
             meta['configEpisodes'] = cfg.get('train_episodes')
+            _copy_model_plan_config(meta, cfg)
         except Exception:
             pass
     val_path = d/'pytorch_mappo_validation_result.json'
@@ -288,6 +413,14 @@ def _job_response_snapshot(job: dict) -> dict:
     return snap
 
 
+def _running_job_snapshot() -> dict | None:
+    with JOBS_LOCK:
+        for job in JOBS.values():
+            if job.get('running'):
+                return _job_response_snapshot(job)
+    return None
+
+
 def _reader(job_id, proc):
     job = JOBS[job_id]
     try:
@@ -362,8 +495,30 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header('Cache-Control', 'no-store')
         super().end_headers()
 
+    def _require_api_access(self):
+        if DASHBOARD_TOKEN:
+            supplied = self.headers.get('X-Crane-Token', '')
+            auth = self.headers.get('Authorization', '')
+            if not supplied and auth.lower().startswith('bearer '):
+                supplied = auth[7:].strip()
+            if hmac.compare_digest(supplied, DASHBOARD_TOKEN):
+                return True
+            _send_json(self, {'ok': False, 'message': 'valid X-Crane-Token required'}, 401)
+            return False
+        host = _host_name(self.headers.get('Host', ''))
+        if (not host or _is_loopback_name(host)) and _is_loopback_client(self.client_address):
+            return True
+        _send_json(
+            self,
+            {'ok': False, 'message': 'API disabled for non-loopback hosts unless CRANE_DASHBOARD_TOKEN is set'},
+            401,
+        )
+        return False
+
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
+        if parsed.path.startswith('/api/') and not self._require_api_access():
+            return
         if parsed.path == '/api/config':
             cfg = _read_yaml(ROOT/'python_mappo'/'config.yaml')
             return _send_json(self, cfg)
@@ -397,10 +552,26 @@ class Handler(SimpleHTTPRequestHandler):
             return _send_json(self, {'ok': True, 'job': job})
         if parsed.path == '/api/models/list':
             return _send_json(self, {'ok': True, 'models': _list_models()})
-        return super().do_GET()
+        if parsed.path == '/api/game/scenarios':
+            return self._handle_game_scenarios(parsed)
+        if parsed.path == '/api/game/plays':
+            return self._handle_game_plays(parsed)
+        if parsed.path == '/api/game/leaderboard':
+            return self._handle_game_leaderboard(parsed)
+        if parsed.path == '/api/game/irl/latest':
+            return self._handle_game_irl_latest(parsed)
+        if parsed.path == '/api/game/irl/ab-report':
+            return self._handle_game_irl_ab_report(parsed)
+        if parsed.path in ALLOWED_STATIC_PATHS:
+            return super().do_GET()
+        if parsed.path.startswith('/api/'):
+            return _send_json(self, {'ok': False, 'message': 'unknown endpoint'}, 404)
+        return _send_json(self, {'ok': False, 'message': 'static file access is restricted'}, 403)
 
     def do_POST(self):
         global LATEST_JOB_ID
+        if self.path.startswith('/api/') and not self._require_api_access():
+            return
         if self.path == '/api/plan/run':
             return self._handle_plan_run()
         if self.path == '/api/score-schedule':
@@ -409,19 +580,45 @@ class Handler(SimpleHTTPRequestHandler):
             return self._handle_auto_reward_start()
         if self.path == '/api/auto-reward/stop':
             return self._handle_auto_reward_stop()
+        if self.path == '/api/train/stop':
+            return self._handle_train_stop()
         if self.path == '/api/curriculum/start':
             return self._handle_curriculum_start()
         if self.path == '/api/models/label':
             return self._handle_model_label()
+        if self.path == '/api/game/session/start':
+            return self._handle_game_session_start()
+        if self.path == '/api/game/session/step':
+            return self._handle_game_session_step()
+        if self.path == '/api/game/session/undo':
+            return self._handle_game_session_undo()
+        if self.path == '/api/game/session/restart':
+            return self._handle_game_session_restart()
+        if self.path == '/api/game/session/state':
+            return self._handle_game_session_state()
+        if self.path == '/api/game/session/submit':
+            return self._handle_game_session_submit()
+        if self.path == '/api/game/session/drop':
+            return self._handle_game_session_drop()
+        if self.path == '/api/game/irl/run':
+            return self._handle_game_irl_run()
+        if self.path == '/api/game/baseline/run':
+            return self._handle_game_baseline_run()
+        if self.path == '/api/game/preference/submit':
+            return self._handle_game_preference_submit()
         if self.path != '/api/train/start':
             return _send_json(self, {'ok': False, 'message': 'unknown endpoint'}, 404)
         try:
             n = int(self.headers.get('Content-Length', '0'))
             payload = json.loads(self.rfile.read(n).decode('utf-8') or '{}')
+            running = _running_job_snapshot()
+            if running:
+                return _send_json(self, {'ok': False, 'message': f"이미 실행 중인 job이 있습니다: {running.get('jobId')}", 'job': running}, 409)
             cfg = _read_yaml(ROOT/'python_mappo'/'config.yaml')
-            for key in ['num_cranes','num_lifts','fixed_duration','setup_time','crane_radius','candidate_k','max_steps','base_seed','seed_runs','seen_seed_start','seen_seed_count','validation_seed_start','validation_seed_count','unseen_seed_start','unseen_seed_count']:
+            for key in ['num_cranes','num_lifts','fixed_duration','setup_time','teardown_time','crane_radius','lift_setup_inner_fraction','lift_setup_area_rings','lift_setup_area_angles','candidate_k','max_steps','base_seed','seed_runs','seen_seed_start','seen_seed_count','validation_seed_start','validation_seed_count','unseen_seed_start','unseen_seed_count','site_width','site_height']:
                 if key in payload and payload[key] not in (None, ''):
-                    cfg[key] = int(payload[key]) if key not in ['fixed_duration','setup_time','crane_radius'] else float(payload[key])
+                    cfg[key] = int(payload[key]) if key not in ['fixed_duration','setup_time','teardown_time','crane_radius','lift_setup_inner_fraction','site_width','site_height'] else float(payload[key])
+            _apply_lift_load_config_to_cfg(cfg, payload)
             cfg['train_episodes'] = int(payload.get('episodes') or cfg.get('train_episodes', 150))
             cfg.setdefault('reward', {})
             for key in ['r_single','r_all','r_same','p_idle','p_inter_soft','p_time','p_move']:
@@ -451,7 +648,7 @@ class Handler(SimpleHTTPRequestHandler):
             outdir.mkdir(parents=True, exist_ok=True)
             cfg_path = outdir/'config.yaml'
             _write_yaml(cfg_path, cfg)
-            cmd = [sys.executable,'-u','-m','python_mappo.train','--config',str(cfg_path),'--episodes',str(cfg['train_episodes']),'--outdir',str(outdir),'--validation-start',str(cfg.get('validation_seed_start',201)),'--validation-count',str(cfg.get('validation_seed_count',20)),'--unseen-start',str(cfg.get('unseen_seed_start',301)),'--unseen-count',str(cfg.get('unseen_seed_count',30))]
+            cmd = [sys.executable,'-u','-m','python_mappo.train','--config',str(cfg_path),'--episodes',str(cfg['train_episodes']),'--outdir',str(outdir),'--validation-start',str(cfg.get('validation_seed_start',201)),'--validation-count',str(cfg.get('validation_seed_count',20)),'--unseen-start',str(cfg.get('unseen_seed_start',301)),'--unseen-count',str(cfg.get('unseen_seed_count',30)),'--final-eval-max','1','--skip-final-checkpoint-eval']
             init_model = payload.get('initModelPath')
             if init_model:
                 try:
@@ -464,7 +661,7 @@ class Handler(SimpleHTTPRequestHandler):
             proc = subprocess.Popen(cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
             result_path = outdir/'pytorch_mappo_validation_result.json'
             with JOBS_LOCK:
-                JOBS[job_id] = {'jobId': job_id, 'running': True, 'exitCode': None, 'startedAt': time.time(), 'command': ' '.join(cmd), 'outdir': str(outdir.relative_to(ROOT)), 'resultPath': str(result_path.relative_to(ROOT)), 'resultExists': False, 'message': '학습 실행 중', 'log': deque(maxlen=300), 'progress': deque(maxlen=PROGRESS_RETAIN), 'progressTotal': 0}
+                JOBS[job_id] = {'jobId': job_id, 'running': True, 'exitCode': None, 'startedAt': time.time(), 'command': ' '.join(cmd), 'outdir': str(outdir.relative_to(ROOT)), 'resultPath': str(result_path.relative_to(ROOT)), 'resultExists': False, 'message': '학습 실행 중', 'log': deque(maxlen=300), 'progress': deque(maxlen=PROGRESS_RETAIN), 'progressTotal': 0, 'mode': 'train', 'process': proc}
                 LATEST_JOB_ID = job_id
                 response = _job_response_snapshot(JOBS[job_id])
             threading.Thread(target=_reader, args=(job_id, proc), daemon=True).start()
@@ -516,6 +713,9 @@ class Handler(SimpleHTTPRequestHandler):
         try:
             n = int(self.headers.get('Content-Length', '0'))
             payload = json.loads(self.rfile.read(n).decode('utf-8') or '{}')
+            running = _running_job_snapshot()
+            if running:
+                return _send_json(self, {'ok': False, 'message': f"이미 실행 중인 job이 있습니다: {running.get('jobId')}", 'job': running}, 409)
             layout = payload.get('layout') if isinstance(payload.get('layout'), dict) else {}
             cranes = layout.get('cranes') or payload.get('cranes') or []
             lifts = layout.get('lifts') or payload.get('lifts') or []
@@ -534,13 +734,34 @@ class Handler(SimpleHTTPRequestHandler):
             job_id = time.strftime('auto_reward_%Y%m%d_%H%M%S')
             outroot = ROOT/'python_mappo'/'auto_reward_runs'/job_id
             outroot.mkdir(parents=True, exist_ok=True)
+            cfg = _read_yaml(ROOT/'python_mappo'/'config.yaml')
+            for key in ['fixed_duration','setup_time','teardown_time','crane_radius','lift_setup_inner_fraction','lift_setup_area_rings','lift_setup_area_angles','candidate_k','site_width','site_height']:
+                if key in payload and payload[key] not in (None, ''):
+                    cfg[key] = int(payload[key]) if key in ['candidate_k','lift_setup_area_rings','lift_setup_area_angles'] else float(payload[key])
+            _apply_lift_load_config_to_cfg(cfg, payload)
+            cfg_path = outroot/'config.yaml'
+            _write_yaml(cfg_path, cfg)
             layout_path = outroot/'site_layout.json'
+            layout_doc = {'cranes': cranes, 'lifts': lifts, 'restrictedZones': restricted_zones}
+            for src in ('site_width', 'siteWidth'):
+                if payload.get(src) not in (None, ''):
+                    try:
+                        layout_doc['siteWidth'] = float(payload[src]); break
+                    except (TypeError, ValueError):
+                        pass
+            for src in ('site_height', 'siteHeight'):
+                if payload.get(src) not in (None, ''):
+                    try:
+                        layout_doc['siteHeight'] = float(payload[src]); break
+                    except (TypeError, ValueError):
+                        pass
             with open(layout_path, 'w', encoding='utf-8') as f:
-                json.dump({'cranes': cranes, 'lifts': lifts, 'restrictedZones': restricted_zones}, f, ensure_ascii=False, indent=2)
+                json.dump(layout_doc, f, ensure_ascii=False, indent=2)
 
             cmd = [
                 sys.executable, '-u', '-m', 'python_mappo.auto_reward_opt',
                 '--layout', str(layout_path),
+                '--config', str(cfg_path),
                 '--n-trials', str(n_trials),
                 '--episodes', str(episodes),
                 '--outroot', str(outroot),
@@ -620,6 +841,30 @@ class Handler(SimpleHTTPRequestHandler):
             return _send_json(self, {'ok': False, 'message': str(e)}, 500)
 
 
+    def _handle_train_stop(self):
+        try:
+            n = int(self.headers.get('Content-Length', '0'))
+            payload = json.loads(self.rfile.read(n).decode('utf-8') or '{}')
+            job_id = payload.get('jobId') or LATEST_JOB_ID
+            if not job_id or job_id not in JOBS:
+                return _send_json(self, {'ok': False, 'message': '학습 job이 없습니다.'}, 404)
+            with JOBS_LOCK:
+                job = JOBS[job_id]
+                if job.get('mode') == 'auto_reward':
+                    return _send_json(self, {'ok': False, 'message': 'auto-reward job은 /api/auto-reward/stop을 사용하세요.'}, 400)
+                proc = job.get('process')
+                if not job.get('running') or proc is None:
+                    return _send_json(self, {'ok': True, 'job': _job_response_snapshot(job), 'message': '이미 종료된 job입니다.'})
+                job['stopRequested'] = True
+                job['message'] = '중단 요청됨'
+            proc.terminate()
+            with JOBS_LOCK:
+                response = _job_response_snapshot(JOBS[job_id])
+            return _send_json(self, {'ok': True, 'job': response})
+        except Exception as e:
+            return _send_json(self, {'ok': False, 'message': str(e)}, 500)
+
+
     def _handle_model_label(self):
         try:
             n = int(self.headers.get('Content-Length', '0'))
@@ -647,10 +892,14 @@ class Handler(SimpleHTTPRequestHandler):
         try:
             n = int(self.headers.get('Content-Length', '0'))
             payload = json.loads(self.rfile.read(n).decode('utf-8') or '{}')
+            running = _running_job_snapshot()
+            if running:
+                return _send_json(self, {'ok': False, 'message': f"이미 실행 중인 job이 있습니다: {running.get('jobId')}", 'job': running}, 409)
             cfg = _read_yaml(ROOT/'python_mappo'/'config.yaml')
-            for key in ['fixed_duration','setup_time','crane_radius','candidate_k','base_seed','seed_runs','seen_seed_start','seen_seed_count','validation_seed_start','validation_seed_count','unseen_seed_start','unseen_seed_count']:
+            for key in ['fixed_duration','setup_time','teardown_time','crane_radius','lift_setup_inner_fraction','lift_setup_area_rings','lift_setup_area_angles','candidate_k','base_seed','seed_runs','seen_seed_start','seen_seed_count','validation_seed_start','validation_seed_count','unseen_seed_start','unseen_seed_count','site_width','site_height']:
                 if key in payload and payload[key] not in (None, ''):
-                    cfg[key] = int(payload[key]) if key not in ['fixed_duration','setup_time','crane_radius'] else float(payload[key])
+                    cfg[key] = int(payload[key]) if key not in ['fixed_duration','setup_time','teardown_time','crane_radius','lift_setup_inner_fraction','site_width','site_height'] else float(payload[key])
+            _apply_lift_load_config_to_cfg(cfg, payload)
             cfg.setdefault('reward', {})
             for key in ['r_single','r_all','r_same','p_idle','p_inter_soft','p_time','p_move']:
                 if key in payload and payload[key] not in (None, ''):
@@ -696,7 +945,7 @@ class Handler(SimpleHTTPRequestHandler):
             proc = subprocess.Popen(cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
             result_path = outdir/'curriculum_mappo_result.json'
             with JOBS_LOCK:
-                JOBS[job_id] = {'jobId': job_id, 'running': True, 'exitCode': None, 'startedAt': time.time(), 'command': ' '.join(cmd), 'outdir': str(outdir.relative_to(ROOT)), 'resultPath': str(result_path.relative_to(ROOT)), 'resultExists': False, 'message': '커리큘럼 학습 실행 중', 'log': deque(maxlen=300), 'progress': deque(maxlen=PROGRESS_RETAIN), 'progressTotal': 0, 'mode': 'curriculum'}
+                JOBS[job_id] = {'jobId': job_id, 'running': True, 'exitCode': None, 'startedAt': time.time(), 'command': ' '.join(cmd), 'outdir': str(outdir.relative_to(ROOT)), 'resultPath': str(result_path.relative_to(ROOT)), 'resultExists': False, 'message': '커리큘럼 학습 실행 중', 'log': deque(maxlen=300), 'progress': deque(maxlen=PROGRESS_RETAIN), 'progressTotal': 0, 'mode': 'curriculum', 'process': proc}
                 LATEST_JOB_ID = job_id
                 response = _job_response_snapshot(JOBS[job_id])
             threading.Thread(target=_reader, args=(job_id, proc), daemon=True).start()
@@ -708,7 +957,7 @@ class Handler(SimpleHTTPRequestHandler):
     def _handle_score_schedule(self):
         """Rule-based scorer over a single schedule result.
 
-        Accepts: { result: <plan/run result dict>, params?: { fixed_duration, setup_time, num_cranes, num_lifts }, weights?: {...} }
+        Accepts: { result: <plan/run result dict>, params?: { fixed_duration, setup_time, teardown_time, num_cranes, num_lifts }, weights?: {...} }
         Or:      { path: 'python_mappo/.../some_result.json' }  (relative to ROOT, .json under python_mappo/)
         Returns: { ok, score: { totalScore, grade, categories, ... } }
         """
@@ -741,7 +990,7 @@ class Handler(SimpleHTTPRequestHandler):
             if params is None:
                 try:
                     cfg = _read_yaml(ROOT/'python_mappo'/'config.yaml')
-                    params = {'fixed_duration': cfg.get('fixed_duration'), 'setup_time': cfg.get('setup_time')}
+                    params = {'fixed_duration': cfg.get('fixed_duration'), 'setup_time': cfg.get('setup_time'), 'teardown_time': cfg.get('teardown_time')}
                 except Exception:
                     params = None
             score = score_schedule(result, params=params, weights=weights)
@@ -761,17 +1010,9 @@ class Handler(SimpleHTTPRequestHandler):
             restricted_zones = payload.get('restrictedZones') or payload.get('restricted_zones') or []
             if not cranes or not lifts:
                 return _send_json(self, {'ok': False, 'message': 'cranes/lifts layout is required'}, 400)
-            cfg = _read_yaml(ROOT/'python_mappo'/'config.yaml')
-            cfg['num_cranes'] = len(cranes); cfg['num_lifts'] = len(lifts)
-            for key in ['candidate_k','fixed_duration','setup_time','crane_radius','max_steps']:
-                if key in payload and payload[key] not in (None, ''):
-                    cfg[key] = int(payload[key]) if key in ['candidate_k','max_steps'] else float(payload[key])
-            cfg.setdefault('reward', {})
-            for key in ['r_single','r_all','r_same','p_idle','p_inter_soft','p_time','p_move']:
-                if key in payload and payload[key] not in (None, ''):
-                    cfg['reward'][key] = float(payload[key])
             policy = payload.get('policy', 'mappo')
             model = None
+            model_cfg = None
             if policy == 'mappo':
                 rel_model = payload.get('modelPath') or 'python_mappo/baselines/restricted_detour_mappo_150ep_valaware_baseline/pytorch_mappo_model.pt'
                 try:
@@ -779,15 +1020,373 @@ class Handler(SimpleHTTPRequestHandler):
                 except (ValueError, FileNotFoundError) as e:
                     return _send_json(self, {'ok': False, 'message': str(e)}, 400)
                 model = MAPPOAgent.load(str(model_path), device='cpu')
+                model_cfg = getattr(model, 'cfg', None)
+            cfg = _read_yaml(ROOT/'python_mappo'/'config.yaml')
+            cfg['num_cranes'] = len(cranes); cfg['num_lifts'] = len(lifts)
+            model_curve = None
+            if model_cfg:
+                _apply_model_plan_config(cfg, model_cfg)
+                model_curve = _coerce_capacity_curve(
+                    model_cfg.get('crane_capacity_curve') or model_cfg.get('rated_load_curve') or model_cfg.get('ratedLoadCurve')
+                )
+            for key in ['candidate_k','fixed_duration','setup_time','teardown_time','crane_radius','lift_setup_inner_fraction','lift_setup_area_rings','lift_setup_area_angles','max_steps','site_width','site_height']:
+                if key in payload and payload[key] not in (None, ''):
+                    cfg[key] = int(payload[key]) if key in ['candidate_k','max_steps','lift_setup_area_rings','lift_setup_area_angles'] else float(payload[key])
+            _apply_lift_load_config_to_cfg(cfg, payload)
+            if model_curve:
+                cfg['crane_capacity_curve'] = model_curve
+            else:
+                cfg.pop('crane_capacity_curve', None)
+            cfg.setdefault('reward', {})
+            for key in ['r_single','r_all','r_same','p_idle','p_inter_soft','p_time','p_move']:
+                if key in payload and payload[key] not in (None, ''):
+                    cfg['reward'][key] = float(payload[key])
             env = CraneSchedulingEnv(cfg)
             result = env.run_policy_layout(policy, cranes, lifts, model=model, greedy=True, restricted_zones=restricted_zones)
             result['policy'] = policy
             result['layout'] = {'cranes': cranes, 'lifts': lifts, 'restrictedZones': restricted_zones}
+            result['appliedConfig'] = {key: cfg.get(key) for key in _MODEL_PLAN_CONFIG_KEYS}
             return _send_json(self, {'ok': True, 'result': result})
         except Exception as e:
             return _send_json(self, {'ok': False, 'message': str(e)}, 500)
 
+
+    # ------------------------------------------------------------------
+    # Game / human-play endpoints (Phase 1 of GAMIFICATION_BT_IRL_DESIGN.md)
+    # ------------------------------------------------------------------
+
+    def _read_json_payload(self):
+        n = int(self.headers.get('Content-Length', '0'))
+        try:
+            return json.loads(self.rfile.read(n).decode('utf-8') or '{}')
+        except Exception:
+            return None
+
+    def _handle_game_scenarios(self, parsed):
+        try:
+            from python_mappo.scenarios import list_scenarios, get_scenario
+            qs = urllib.parse.parse_qs(parsed.query)
+            tier = qs.get('tier', [None])[0] or None
+            scenario_id = qs.get('id', [None])[0] or None
+            if scenario_id:
+                scen = get_scenario(scenario_id)
+                if not scen:
+                    return _send_json(self, {'ok': False, 'message': f'unknown scenario: {scenario_id}'}, 404)
+                return _send_json(self, {'ok': True, 'scenario': scen})
+            return _send_json(self, {'ok': True, 'scenarios': list_scenarios(tier=tier)})
+        except Exception as e:
+            return _send_json(self, {'ok': False, 'message': str(e)}, 500)
+
+    def _handle_game_plays(self, parsed):
+        try:
+            from python_mappo.human_play import list_plays, load_play
+            qs = urllib.parse.parse_qs(parsed.query)
+            path = qs.get('path', [None])[0]
+            if path:
+                doc = load_play(path)
+                if doc is None:
+                    return _send_json(self, {'ok': False, 'message': 'play not found'}, 404)
+                return _send_json(self, {'ok': True, 'play': doc})
+            scenario_id = qs.get('scenario', [None])[0] or None
+            tier = qs.get('tier', [None])[0] or None
+            plays = list_plays(scenario_id=scenario_id, tier=tier)
+            return _send_json(self, {'ok': True, 'plays': plays, 'count': len(plays)})
+        except Exception as e:
+            return _send_json(self, {'ok': False, 'message': str(e)}, 500)
+
+    def _handle_game_irl_latest(self, parsed):
+        try:
+            priors_dir = ROOT / 'irl_priors'
+            if not priors_dir.exists():
+                return _send_json(self, {'ok': True, 'prior': None})
+            files = sorted(priors_dir.glob('irl_prior_*.json'))
+            if not files:
+                return _send_json(self, {'ok': True, 'prior': None})
+            latest = files[-1]
+            doc = json.loads(latest.read_text(encoding='utf-8'))
+            return _send_json(self, {
+                'ok': True,
+                'prior': doc,
+                'path': str(latest.relative_to(ROOT)),
+            })
+        except Exception as e:
+            return _send_json(self, {'ok': False, 'message': str(e)}, 500)
+
+    def _handle_game_irl_ab_report(self, parsed):
+        """Return either the latest ab_report_*.json or a freshly computed
+        comparison between two auto_reward_runs subdirs (?baseline=...&with_prior=...)."""
+        try:
+            from python_mappo.compare_irl_runs import compare
+            qs = urllib.parse.parse_qs(parsed.query)
+            baseline_q = qs.get('baseline', [None])[0]
+            with_prior_q = qs.get('with_prior', [None])[0]
+            if baseline_q and with_prior_q:
+                # Recompute on the fly. Paths are relative-to-ROOT for safety.
+                base_path = (ROOT / baseline_q).resolve()
+                wp_path = (ROOT / with_prior_q).resolve()
+                ar_root = (ROOT / 'python_mappo' / 'auto_reward_runs').resolve()
+                # Confine to auto_reward_runs subtree.
+                try:
+                    base_path.relative_to(ar_root)
+                    wp_path.relative_to(ar_root)
+                except ValueError:
+                    return _send_json(self, {'ok': False, 'message': 'paths must be under python_mappo/auto_reward_runs/'}, 400)
+                report = compare(base_path, wp_path)
+                return _send_json(self, {'ok': True, 'report': report, 'on_the_fly': True})
+            priors_dir = ROOT / 'irl_priors'
+            if not priors_dir.exists():
+                return _send_json(self, {'ok': True, 'report': None})
+            files = sorted(priors_dir.glob('ab_report_*.json'))
+            if not files:
+                return _send_json(self, {'ok': True, 'report': None})
+            latest = files[-1]
+            doc = json.loads(latest.read_text(encoding='utf-8'))
+            return _send_json(self, {'ok': True, 'report': doc, 'path': str(latest.relative_to(ROOT))})
+        except Exception as e:
+            return _send_json(self, {'ok': False, 'message': str(e)}, 500)
+
+    def _handle_game_baseline_run(self):
+        """Run an AI heuristic baseline on a fixed scenario so the user can
+        compare against their just-submitted play. Phase 5 explicit-preference
+        labeling."""
+        try:
+            from python_mappo.scenarios import get_scenario
+            from python_mappo.env import CraneSchedulingEnv
+            from python_mappo.scorer import score_schedule, DEFAULT_WEIGHTS
+            payload = self._read_json_payload() or {}
+            scenario_id = payload.get('scenario_id')
+            policy = payload.get('policy') or 'nearest'
+            if policy not in ('nearest', 'random', 'radiusPriority'):
+                return _send_json(self, {'ok': False, 'message': f'unsupported policy: {policy}'}, 400)
+            scen = get_scenario(scenario_id) if scenario_id else None
+            if not scen:
+                return _send_json(self, {'ok': False, 'message': f'unknown scenario: {scenario_id}'}, 404)
+            cfg = dict(scen['config'])
+            nL = len(scen['layout']['lifts'])
+            cfg['num_cranes'] = len(scen['layout']['cranes'])
+            cfg['num_lifts'] = nL
+            cfg['candidate_k'] = max(int(cfg.get('candidate_k', nL)), nL)
+            env = CraneSchedulingEnv(cfg)
+            result = env.run_policy_layout(
+                policy,
+                scen['layout']['cranes'],
+                scen['layout']['lifts'],
+                restricted_zones=scen['layout'].get('restrictedZones') or [],
+            )
+            score = score_schedule(result, params={
+                'fixed_duration': cfg.get('fixed_duration'),
+                'setup_time': cfg.get('setup_time'),
+                'teardown_time': cfg.get('teardown_time'),
+                'num_cranes': cfg['num_cranes'],
+                'num_lifts': cfg['num_lifts'],
+            }, weights=dict(DEFAULT_WEIGHTS))
+            return _send_json(self, {
+                'ok': True,
+                'policy': policy,
+                'outcome': {
+                    'events': result.get('events') or [],
+                    'makespan': result.get('makespan'),
+                    'done': result.get('done'),
+                    'total': result.get('total'),
+                    'softInter': result.get('softInter'),
+                    'restrictedExecuted': result.get('restrictedExecuted'),
+                    'cranes': result.get('cranes'),
+                    'lifts': result.get('lifts'),
+                },
+                'score': score,
+            })
+        except Exception as e:
+            return _send_json(self, {'ok': False, 'message': str(e)}, 500)
+
+    def _handle_game_preference_submit(self):
+        try:
+            from python_mappo.human_play import save_preference
+            payload = self._read_json_payload() or {}
+            chosen = payload.get('chosen')
+            scenario_id = payload.get('scenario_id')
+            human_play_path = payload.get('human_play_path')
+            ai_baseline = payload.get('ai_baseline') or {}
+            tier = payload.get('tier') or 'general'
+            nickname = payload.get('nickname') or 'anon'
+            role = payload.get('role') or ''
+            reason = payload.get('reason') or ''
+            if chosen not in ('human', 'ai', 'tie'):
+                return _send_json(self, {'ok': False, 'message': "chosen must be 'human', 'ai', or 'tie'"}, 400)
+            if not scenario_id or not human_play_path or not ai_baseline:
+                return _send_json(self, {'ok': False, 'message': 'scenario_id, human_play_path, ai_baseline required'}, 400)
+            path = save_preference(scenario_id, human_play_path, ai_baseline,
+                                    chosen=chosen, reason=reason,
+                                    nickname=nickname, tier=tier, role=role)
+            return _send_json(self, {'ok': True, 'path': str(path.relative_to(ROOT))})
+        except ValueError as e:
+            return _send_json(self, {'ok': False, 'message': str(e)}, 400)
+        except Exception as e:
+            return _send_json(self, {'ok': False, 'message': str(e)}, 500)
+
+    def _handle_game_irl_run(self):
+        try:
+            from python_mappo.irl_from_plays import run_irl, PLAYS_DIR as IRL_PLAYS_DIR
+            from python_mappo.human_play import PLAYS_DIR
+            payload = self._read_json_payload() or {}
+            tier = payload.get('tier') or None
+            labeler = payload.get('labeler') or 'human_wins'
+            bootstrap = int(payload.get('bootstrap') or 100)
+            include_heuristic = payload.get('include_heuristic', True)
+            heuristic_seeds = int(payload.get('heuristic_seeds') or 5)
+            l2 = float(payload.get('l2') or 1.0)
+            auto_reward_root = ROOT / 'python_mappo' / 'auto_reward_runs'
+            result = run_irl(
+                plays_dir=PLAYS_DIR,
+                auto_reward_root=auto_reward_root if auto_reward_root.exists() else None,
+                tier=tier,
+                labeler=labeler,
+                bootstrap=bootstrap,
+                heuristic_seeds=heuristic_seeds,
+                include_heuristic=bool(include_heuristic),
+                l2=l2,
+            )
+            if not result.get('ok'):
+                return _send_json(self, result, 400)
+            # Persist this run.
+            out_dir = ROOT / 'irl_priors'
+            out_dir.mkdir(parents=True, exist_ok=True)
+            out_path = out_dir / f"irl_prior_{time.strftime('%Y%m%d_%H%M%S')}.json"
+            out_path.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding='utf-8')
+            return _send_json(self, {
+                'ok': True,
+                'prior': result,
+                'path': str(out_path.relative_to(ROOT)),
+            })
+        except Exception as e:
+            return _send_json(self, {'ok': False, 'message': str(e)}, 500)
+
+    def _handle_game_leaderboard(self, parsed):
+        try:
+            from python_mappo.human_play import summary_by_scenario
+            qs = urllib.parse.parse_qs(parsed.query)
+            tier = qs.get('tier', [None])[0] or None
+            entries = summary_by_scenario(tier=tier)
+            return _send_json(self, {'ok': True, 'leaderboard': entries})
+        except Exception as e:
+            return _send_json(self, {'ok': False, 'message': str(e)}, 500)
+
+    def _handle_game_session_start(self):
+        try:
+            from python_mappo.human_play import create_session
+            payload = self._read_json_payload()
+            if payload is None:
+                return _send_json(self, {'ok': False, 'message': 'invalid JSON'}, 400)
+            scenario_id = payload.get('scenario_id') or payload.get('scenarioId')
+            tier = payload.get('tier') or 'general'
+            nickname = payload.get('nickname') or 'anon'
+            role = payload.get('role') or ''
+            if not scenario_id:
+                return _send_json(self, {'ok': False, 'message': 'scenario_id required'}, 400)
+            if tier not in ('general', 'expert'):
+                return _send_json(self, {'ok': False, 'message': 'tier must be general or expert'}, 400)
+            sess = create_session(scenario_id, tier, nickname, role)
+            return _send_json(self, {'ok': True, 'state': sess.state(), 'scenario': sess.scenario})
+        except ValueError as e:
+            return _send_json(self, {'ok': False, 'message': str(e)}, 400)
+        except Exception as e:
+            return _send_json(self, {'ok': False, 'message': str(e)}, 500)
+
+    def _resolve_session(self, payload):
+        from python_mappo.human_play import get_session
+        if payload is None:
+            return None, ('invalid JSON', 400)
+        sid = payload.get('session_id') or payload.get('sessionId')
+        if not sid:
+            return None, ('session_id required', 400)
+        sess = get_session(sid)
+        if not sess:
+            return None, ('session not found (재시작이 필요할 수 있음)', 404)
+        return sess, None
+
+    def _handle_game_session_step(self):
+        try:
+            payload = self._read_json_payload()
+            sess, err = self._resolve_session(payload)
+            if err:
+                return _send_json(self, {'ok': False, 'message': err[0]}, err[1])
+            decisions = payload.get('decisions') or {}
+            if not isinstance(decisions, dict):
+                return _send_json(self, {'ok': False, 'message': 'decisions must be an object {crane_id: lift_id}'}, 400)
+            state = sess.submit_step(decisions)
+            return _send_json(self, {'ok': True, 'state': state})
+        except ValueError as e:
+            return _send_json(self, {'ok': False, 'message': str(e)}, 400)
+        except Exception as e:
+            return _send_json(self, {'ok': False, 'message': str(e)}, 500)
+
+    def _handle_game_session_undo(self):
+        try:
+            payload = self._read_json_payload()
+            sess, err = self._resolve_session(payload)
+            if err:
+                return _send_json(self, {'ok': False, 'message': err[0]}, err[1])
+            return _send_json(self, {'ok': True, 'state': sess.undo()})
+        except Exception as e:
+            return _send_json(self, {'ok': False, 'message': str(e)}, 500)
+
+    def _handle_game_session_restart(self):
+        try:
+            payload = self._read_json_payload()
+            sess, err = self._resolve_session(payload)
+            if err:
+                return _send_json(self, {'ok': False, 'message': err[0]}, err[1])
+            return _send_json(self, {'ok': True, 'state': sess.restart()})
+        except Exception as e:
+            return _send_json(self, {'ok': False, 'message': str(e)}, 500)
+
+    def _handle_game_session_state(self):
+        try:
+            payload = self._read_json_payload()
+            sess, err = self._resolve_session(payload)
+            if err:
+                return _send_json(self, {'ok': False, 'message': err[0]}, err[1])
+            return _send_json(self, {'ok': True, 'state': sess.state()})
+        except Exception as e:
+            return _send_json(self, {'ok': False, 'message': str(e)}, 500)
+
+    def _handle_game_session_submit(self):
+        try:
+            from python_mappo.human_play import drop_session
+            payload = self._read_json_payload()
+            sess, err = self._resolve_session(payload)
+            if err:
+                return _send_json(self, {'ok': False, 'message': err[0]}, err[1])
+            weights = payload.get('scorer_weights') if isinstance(payload.get('scorer_weights'), dict) else None
+            doc, rel_path = sess.submit(scorer_weights=weights)
+            drop_session(sess.session_id)
+            return _send_json(self, {
+                'ok': True,
+                'path': rel_path,
+                'meta': doc['meta'],
+                'outcome': doc['outcome'],
+                'scorer_snapshot': doc['scorer_snapshot'],
+            })
+        except ValueError as e:
+            return _send_json(self, {'ok': False, 'message': str(e)}, 400)
+        except Exception as e:
+            return _send_json(self, {'ok': False, 'message': str(e)}, 500)
+
+    def _handle_game_session_drop(self):
+        try:
+            from python_mappo.human_play import drop_session
+            payload = self._read_json_payload()
+            if payload is None:
+                return _send_json(self, {'ok': False, 'message': 'invalid JSON'}, 400)
+            sid = payload.get('session_id') or payload.get('sessionId')
+            if sid:
+                drop_session(sid)
+            return _send_json(self, {'ok': True})
+        except Exception as e:
+            return _send_json(self, {'ok': False, 'message': str(e)}, 500)
+
+
 if __name__ == '__main__':
     port = int(os.environ.get('PORT', '8000'))
-    print(f'Crane RL dashboard running at http://0.0.0.0:{port}')
-    ThreadingHTTPServer(('0.0.0.0', port), Handler).serve_forever()
+    host = os.environ.get('HOST', '127.0.0.1')
+    print(f'Crane RL dashboard running at http://{host}:{port}')
+    ThreadingHTTPServer((host, port), Handler).serve_forever()

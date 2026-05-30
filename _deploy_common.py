@@ -13,6 +13,16 @@ HTTP_PID_FILE = '/tmp/crane_http.pid'
 HTTP_LOG_FILE = '/tmp/crane_http.log'
 
 
+def require_public_tunnel_opt_in():
+    """Fail closed before exposing the dashboard through a public tunnel."""
+    if os.environ.get('CRANE_ALLOW_PUBLIC_TUNNEL') != '1':
+        print('Public tunnel disabled. Set CRANE_ALLOW_PUBLIC_TUNNEL=1 to opt in.')
+        sys.exit(2)
+    if not os.environ.get('CRANE_DASHBOARD_TOKEN'):
+        print('Public tunnel requires CRANE_DASHBOARD_TOKEN for API protection.')
+        sys.exit(2)
+
+
 def kill_old_pids(pid_files):
     for pidfile in pid_files:
         try:

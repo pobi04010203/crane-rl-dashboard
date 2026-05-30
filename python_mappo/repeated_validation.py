@@ -66,6 +66,7 @@ def row_from_result(label: str, cfg: Dict[str, Any], episodes: int, result: Dict
         "soft_unseen": um.get("soft", 0),
         "travel_unseen": um.get("travel", 0),
         "setup_unseen": um.get("setup", 0),
+        "teardown_unseen": um.get("teardown", 0),
         "move_unseen": um.get("move", 0),
         "generalization_gap": um.get("makespan", 0) - sm.get("makespan", 0),
         "model_path": result.get("modelPath", ""),

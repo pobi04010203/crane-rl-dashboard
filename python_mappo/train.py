@@ -7,10 +7,10 @@ import torch
 
 try:
     from .env import CraneSchedulingEnv
-    from .mappo import MAPPOAgent, Transition
+    from .mappo import MAPPOAgent, Transition, load_checkpoint
 except ImportError:
     from env import CraneSchedulingEnv
-    from mappo import MAPPOAgent, Transition
+    from mappo import MAPPOAgent, Transition, load_checkpoint
 
 
 def _deep_merge(base: dict, override: dict) -> dict:
@@ -53,11 +53,14 @@ def summarize(samples):
         'hardExecuted': avg('hardExecuted'),
         'hardMask': avg('hardMask') if any('hardMask' in s for s in samples) else avg('hardInter'),
         'travel': avg('travelTotal'),
-        'setup': avg('setupTotal'), 'move': avg('moveTotal'),
+        'setup': avg('setupTotal'), 'teardown': avg('teardownTotal'), 'move': avg('moveTotal'),
         'restrictedMask': avg('restrictedMask'),
         'restrictedExecuted': avg('restrictedExecuted'),
         'restrictedDetourDistance': avg('restrictedDetourDistance'),
         'actualLiftRadius': avg('actualLiftRadiusAvg'), 'actualDangerRadius': avg('actualDangerRadiusAvg'),
+        'ratedMaxRadius': avg('ratedMaxRadiusAvg'),
+        'loadWeightAvgT': avg('loadWeightAvgT'),
+        'loadWeightMaxT': avg('loadWeightMaxT'),
     }
 
 
@@ -140,10 +143,22 @@ def run_one_episode(env, agent, ep, episodes, base, seed_runs, eps_start, eps_en
     layout_payload = {
         'ep': ep, 'seed': seed,
         'cranes': [{'id': c.id, 'x': round(float(c.x), 3), 'y': round(float(c.y), 3), 'type': c.type} for c in env.cranes],
-        'lifts': [{'id': l.id, 'x': round(float(l.x), 3), 'y': round(float(l.y), 3)} for l in env.lifts],
+        'lifts': [{
+            'id': l.id,
+            'x': round(float(l.x), 3),
+            'y': round(float(l.y), 3),
+            'weightT': round(float(l.weight_t), 3),
+            'ratedMaxRadius': round(float(env._lift_max_radius(l)), 3),
+        } for l in env.lifts],
         'restrictedZones': [{'id': z.get('id'), 'x1': round(float(z['x1']), 3), 'y1': round(float(z['y1']), 3),
                               'x2': round(float(z['x2']), 3), 'y2': round(float(z['y2']), 3)} for z in env.restricted_zones],
         'craneRadius': float(env.crane_radius),
+        'defaultLiftWeightT': float(env.default_lift_weight_t),
+        'liftWeightMinT': float(env.lift_weight_min_t),
+        'liftWeightMaxT': float(env.lift_weight_max_t),
+        'craneCapacityCurve': [{'radius': r, 'capacityT': c} for r, c in env.crane_capacity_curve],
+        'siteWidth': float(env.site_width),
+        'siteHeight': float(env.site_height),
     }
     print(f"EPISODE_LAYOUT_JSON: {json.dumps(layout_payload)}", flush=True)
     transitions = []
@@ -200,6 +215,8 @@ def train(
     no_representative=False,
     skip_final_eval=False,
     init_model_path=None,
+    final_eval_max=None,
+    skip_final_checkpoint_eval=False,
 ):
     outdir=Path(outdir); outdir.mkdir(parents=True, exist_ok=True)
     env=CraneSchedulingEnv(cfg)
@@ -208,7 +225,7 @@ def train(
     obs,masks,glob=env.reset(cfg.get('base_seed',101))
     agent=MAPPOAgent(obs_dim=obs.shape[-1], state_dim=glob.shape[-1], cfg=cfg, device=device)
     if init_model_path:
-        ckpt = torch.load(init_model_path, map_location=device)
+        ckpt = load_checkpoint(init_model_path, map_location=device)
         ckpt_actor_dim = ckpt.get('stats', {}).get('actorDim')
         ckpt_critic_dim = ckpt.get('stats', {}).get('criticDim')
         if ckpt_actor_dim != obs.shape[-1] or ckpt_critic_dim != glob.shape[-1]:
@@ -242,13 +259,19 @@ def train(
             aborted_due_to_nan = True
             break
         summary=env.summary(); summary['reward']=ep_reward
-        row={'ep':ep,'seed':seed,'makespan':summary['makespan'],'done':summary['done'],'total':summary['total'],'reward':ep_reward,'soft':summary['softInter'],'hardExecuted':summary.get('hardExecuted',0),'hardMask':summary.get('hardMask',summary.get('hardInter',0)),'restrictedMask':summary.get('restrictedMask',0),'restrictedExecuted':summary.get('restrictedExecuted',0),'restrictedDetourDistance':summary.get('restrictedDetourDistance',0),'move':summary['moveTotal'],'travel':summary['travelTotal'],'setup':summary['setupTotal']}
+        row={'ep':ep,'seed':seed,'makespan':summary['makespan'],'done':summary['done'],'total':summary['total'],'reward':ep_reward,'soft':summary['softInter'],'hardExecuted':summary.get('hardExecuted',0),'hardMask':summary.get('hardMask',summary.get('hardInter',0)),'restrictedMask':summary.get('restrictedMask',0),'restrictedExecuted':summary.get('restrictedExecuted',0),'restrictedDetourDistance':summary.get('restrictedDetourDistance',0),'move':summary['moveTotal'],'travel':summary['travelTotal'],'setup':summary['setupTotal'],'teardown':summary.get('teardownTotal',0)}
         train_log.append(row)
         print(f"PROGRESS_JSON: {json.dumps({'totalEpisodes': episodes, **row})}", flush=True)
         if summary['done']==summary['total'] and (best is None or summary['makespan']<best['makespan']):
             best=dict(row)
         # Keep the best checkpoint by the same validation-aware rule as curriculum.py.
-        if not no_best_checkpoint and (ep % max(1, eval_interval) == 0 or ep == episodes):
+        # skip_final_checkpoint_eval drops the forced eval at the last episode — the
+        # dashboard pays a 30-episode (seen 10 + validation 20) tail otherwise. The
+        # last periodic eval still runs if ep happens to coincide; otherwise the
+        # most recent prior best_state is what gets saved.
+        fires_periodic = (ep % max(1, eval_interval) == 0) and (ep != episodes)
+        fires_final = (ep == episodes) and not skip_final_checkpoint_eval
+        if not no_best_checkpoint and (fires_periodic or fires_final):
             seen_eval = evaluate(CraneSchedulingEnv(cfg), agent, seen_start, seen_count)
             validation_eval = evaluate(CraneSchedulingEnv(cfg), agent, validation_start, validation_count) if use_validation else None
             score = checkpoint_selection_score(seen_eval, validation_eval)
@@ -298,9 +321,18 @@ def train(
             mm = cfg.get('mappo', {})
             agent.actor_opt = torch.optim.Adam(agent.actor.parameters(), lr=float(mm.get('actor_lr', 1e-3)))
             agent.critic_opt = torch.optim.Adam(agent.critic.parameters(), lr=float(mm.get('critic_lr', 2e-3)))
-    seen=evaluate(env, agent, seen_start, seen_count) if not skip_final_eval else None
-    validation=evaluate(env, agent, validation_start, validation_count) if (use_validation and not skip_final_eval) else None
-    unseen=evaluate(env, agent, unseen_start, unseen_count) if not skip_final_eval else None
+    # The post-training "report" evaluations are the dominant cost of the 99%→100%
+    # tail because they run seen+validation+unseen episodes greedily after every
+    # PROGRESS_JSON line has been emitted. final_eval_max caps each split for this
+    # final pass only (during-training eval-interval checkpoints stay full so best-
+    # checkpoint selection isn't degraded).
+    cap = None if final_eval_max is None else max(0, int(final_eval_max))
+    fseen_n = seen_count if cap is None else min(seen_count, cap)
+    fval_n = validation_count if cap is None else min(validation_count, cap)
+    funseen_n = unseen_count if cap is None else min(unseen_count, cap)
+    seen=evaluate(env, agent, seen_start, fseen_n) if (not skip_final_eval and fseen_n>0) else None
+    validation=evaluate(env, agent, validation_start, fval_n) if (use_validation and not skip_final_eval and fval_n>0) else None
+    unseen=evaluate(env, agent, unseen_start, funseen_n) if (not skip_final_eval and funseen_n>0) else None
     agent.save(str(model_path), extra={'best':best, 'bestCheckpointSeen':best_eval, 'abortedDueToNan': aborted_due_to_nan, 'lastEpisode': last_ep, 'selection':{'validationAware':use_validation,'seenStart':seen_start,'seenCount':seen_count,'validationStart':validation_start,'validationCount':validation_count,'unseenStart':unseen_start,'unseenCount':unseen_count}})
     representative={}
     if not no_representative:
@@ -311,7 +343,7 @@ def train(
     result={'config':cfg,'elapsedSec':time.time()-t0,'trainEpisodes':last_ep if aborted_due_to_nan else episodes,'plannedEpisodes':episodes,'abortedDueToNan':aborted_due_to_nan,'lastEpisode':last_ep,'selection':{'validationAware':use_validation,'seenStart':seen_start,'seenCount':seen_count,'validationStart':validation_start,'validationCount':validation_count,'unseenStart':unseen_start,'unseenCount':unseen_count,'evalInterval':eval_interval,'skipFinalEval':skip_final_eval,'representativeSaved':not no_representative},'trainSummary':{'best':best,'bestCheckpointSeen':best_eval,'first10':summarize(_rows_to_samples(train_log[:10])),'last20':summarize(_rows_to_samples(train_log[-20:])),'modelStats':agent.stats},'learningCurve':train_log,'seen':seen,'validation':validation,'unseen':unseen,'representative':representative,'modelPath':str(model_path)}
     result_path.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding='utf-8')
     curve_path=outdir/'learning_curve.csv'
-    curve_cols=['ep','seed','makespan','done','total','reward','soft','hardExecuted','hardMask','restrictedMask','restrictedExecuted','restrictedDetourDistance','travel','setup','move']
+    curve_cols=['ep','seed','makespan','done','total','reward','soft','hardExecuted','hardMask','restrictedMask','restrictedExecuted','restrictedDetourDistance','travel','setup','teardown','move']
     curve_path.write_text(','.join(curve_cols)+'\n'+'\n'.join(','.join(str(r.get(c,'')) for c in curve_cols) for r in train_log), encoding='utf-8')
     summary_out = {
         'ok': True,
@@ -329,7 +361,7 @@ def train(
 
 
 def _rows_to_samples(rows):
-    return [{'done':r['done'],'total':r['total'],'makespan':r['makespan'],'reward':r['reward'],'softInter':r['soft'],'hardExecuted':r.get('hardExecuted',0),'hardMask':r.get('hardMask',0),'hardInter':r.get('hardMask',0),'restrictedMask':r.get('restrictedMask',0),'restrictedExecuted':r.get('restrictedExecuted',0),'restrictedDetourDistance':r.get('restrictedDetourDistance',0),'moveTotal':r['move'],'travelTotal':r.get('travel',0),'setupTotal':r.get('setup',0)} for r in rows]
+    return [{'done':r['done'],'total':r['total'],'makespan':r['makespan'],'reward':r['reward'],'softInter':r['soft'],'hardExecuted':r.get('hardExecuted',0),'hardMask':r.get('hardMask',0),'hardInter':r.get('hardMask',0),'restrictedMask':r.get('restrictedMask',0),'restrictedExecuted':r.get('restrictedExecuted',0),'restrictedDetourDistance':r.get('restrictedDetourDistance',0),'moveTotal':r['move'],'travelTotal':r.get('travel',0),'setupTotal':r.get('setup',0),'teardownTotal':r.get('teardown',0)} for r in rows]
 
 
 if __name__ == '__main__':
@@ -346,6 +378,8 @@ if __name__ == '__main__':
     ap.add_argument('--no-best-checkpoint', action='store_true')
     ap.add_argument('--no-representative', action='store_true', help='skip replay-heavy representative schedules in result JSON')
     ap.add_argument('--skip-final-eval', action='store_true', help='save trained model without final seen/validation/unseen evaluation; run evaluate.py separately')
+    ap.add_argument('--final-eval-max', type=int, default=None, help='cap per-split episodes in the post-training seen/validation/unseen evaluation (does not affect during-training checkpoint eval)')
+    ap.add_argument('--skip-final-checkpoint-eval', action='store_true', help='skip the forced eval-interval checkpoint at ep==episodes (the prior periodic best_state is what gets saved)')
     ap.add_argument('--init-model', default=None, help='path to an existing .pt checkpoint to warm-start actor/critic weights before training')
     args=ap.parse_args()
     train(
@@ -362,4 +396,6 @@ if __name__ == '__main__':
         no_representative=args.no_representative,
         skip_final_eval=args.skip_final_eval,
         init_model_path=args.init_model,
+        final_eval_max=args.final_eval_max,
+        skip_final_checkpoint_eval=args.skip_final_checkpoint_eval,
     )

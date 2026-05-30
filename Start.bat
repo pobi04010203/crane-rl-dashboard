@@ -20,7 +20,12 @@ set "URL=http://%HOST%:%PORT%"
 set "PROJECT_DIR=%~dp0"
 if "%PROJECT_DIR:~-1%"=="\" set "PROJECT_DIR=%PROJECT_DIR:~0,-1%"
 set "READY_URL=%URL%/api/config"
-set "PYTHON_EXE=C:\Users\wf\AppData\Local\Python\bin\python.exe"
+set "PROJECT_PY=%PROJECT_DIR%\env\Scripts\python.exe"
+if exist "%PROJECT_PY%" (
+  set "PYTHON_EXE=%PROJECT_PY%"
+) else (
+  set "PYTHON_EXE=C:\Users\wf\AppData\Local\Python\bin\python.exe"
+)
 
 if not exist "%PYTHON_EXE%" (
   where python >nul 2>nul
@@ -42,7 +47,7 @@ echo [INFO] Python:        %PYTHON_EXE%
 echo.
 
 REM ------------------------------------------------------------
-REM 1) If OUR server is already running, do not start a duplicate.
+REM 1) If OUR server is already running, restart it so code edits are applied.
 REM    Require the response body to contain "num_cranes" so an
 REM    unrelated HTTP server on this port isn't mistaken for ours
 REM    (we hit this in practice when a different project's server
@@ -52,7 +57,28 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "$url='%READY_URL%'; $ok=$false; for($i=1; $i -le 3; $i++){ try { $r=Invoke-WebRequest -UseBasicParsing -Uri $url -TimeoutSec 3; if($r.StatusCode -eq 200 -and $r.Content -match 'num_cranes'){ $ok=$true; break } } catch { Start-Sleep -Milliseconds 500 } }; if($ok){ exit 0 } else { exit 1 }" >nul 2>nul
 
 if %ERRORLEVEL% EQU 0 (
-  echo [INFO] Server is already running.
+  echo [INFO] Existing dashboard server detected. Restarting it to apply current code...
+  call :StopDashboardOnPort
+  if errorlevel 2 (
+    echo.
+    echo [ERROR] Port %PORT% responded like the dashboard, but the listener is not an app.py process.
+    echo [ERROR] Listening processes:
+    call :ListPortHolders
+    echo.
+    echo [ERROR] Stop that process manually, then try again.
+    pause
+    exit /b 1
+  )
+  if errorlevel 1 (
+    echo.
+    echo [ERROR] Existing dashboard server could not be stopped cleanly.
+    echo [ERROR] Listening processes:
+    call :ListPortHolders
+    echo.
+    echo [ERROR] Stop the server manually, then try again.
+    pause
+    exit /b 1
+  )
 ) else (
   REM ----------------------------------------------------------
   REM Before spawning a new server, make sure port %PORT% isn't
@@ -76,27 +102,27 @@ if %ERRORLEVEL% EQU 0 (
     pause
     exit /b 1
   )
+)
 
-  echo [INFO] Starting server in a new window...
-  echo [INFO] Keep the server window open while using the dashboard.
+echo [INFO] Starting server in a new window...
+echo [INFO] Keep the server window open while using the dashboard.
+echo.
+
+REM Use `start /D "<dir>"` to set the new window's working directory rather than
+REM embedding `cd /d "..."` in the inner command. This avoids nested-quote parsing
+REM around the Korean Desktop path ("바탕 화면" contains a space).
+start "Crane RL Dashboard Server" /D "%PROJECT_DIR%" cmd /k call "%PYTHON_EXE%" app.py
+
+echo [INFO] Waiting for server readiness...
+powershell -NoProfile -ExecutionPolicy Bypass -Command ^
+  "$url='%READY_URL%'; $ok=$false; for($i=1; $i -le 60; $i++){ try { $r=Invoke-WebRequest -UseBasicParsing -Uri $url -TimeoutSec 3; if($r.StatusCode -eq 200 -and $r.Content -match 'num_cranes'){ $ok=$true; break } } catch { Start-Sleep -Milliseconds 1000 } }; if($ok){ exit 0 } else { exit 1 }"
+
+if errorlevel 1 (
   echo.
-
-  REM Use `start /D "<dir>"` to set the new window's working directory rather than
-  REM embedding `cd /d "..."` in the inner command. This avoids nested-quote parsing
-  REM around the Korean Desktop path ("바탕 화면" contains a space).
-  start "Crane RL Dashboard Server" /D "%PROJECT_DIR%" cmd /k "chcp 65001 >nul && set PORT=%PORT% && "%PYTHON_EXE%" app.py"
-
-  echo [INFO] Waiting for server readiness...
-  powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-    "$url='%READY_URL%'; $ok=$false; for($i=1; $i -le 60; $i++){ try { $r=Invoke-WebRequest -UseBasicParsing -Uri $url -TimeoutSec 3; if($r.StatusCode -eq 200 -and $r.Content -match 'num_cranes'){ $ok=$true; break } } catch { Start-Sleep -Milliseconds 1000 } }; if($ok){ exit 0 } else { exit 1 }"
-
-  if errorlevel 1 (
-    echo.
-    echo [ERROR] Server did not become ready within 60 seconds.
-    echo [ERROR] Please check the "Crane RL Dashboard Server" window for errors.
-    pause
-    exit /b 1
-  )
+  echo [ERROR] Server did not become ready within 60 seconds.
+  echo [ERROR] Please check the "Crane RL Dashboard Server" window for errors.
+  pause
+  exit /b 1
 )
 
 echo [INFO] Opening dashboard in your default browser...
@@ -120,6 +146,11 @@ REM ============================================================
 :CheckPortFree
 REM Sets ERRORLEVEL=2 if something is listening on %PORT%, 0 otherwise.
 powershell -NoProfile -ExecutionPolicy Bypass -Command "if (Get-NetTCPConnection -State Listen -LocalPort %PORT% -ErrorAction SilentlyContinue) { exit 2 } else { exit 0 }"
+goto :eof
+
+:StopDashboardOnPort
+REM Stops an existing dashboard listener on %PORT%. Returns 2 if the listener is not app.py.
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$conns=Get-NetTCPConnection -State Listen -LocalPort %PORT% -ErrorAction SilentlyContinue; if(-not $conns){ exit 0 }; $foreign=$false; foreach($c in $conns){ $pid2=$c.OwningProcess; $proc=Get-CimInstance Win32_Process -Filter ('ProcessId=' + $pid2) -ErrorAction SilentlyContinue; $cmd=[string]$proc.CommandLine; if($cmd -notmatch 'app\.py'){ $foreign=$true; continue }; Stop-Process -Id $pid2 -Force -ErrorAction SilentlyContinue }; if($foreign){ exit 2 }; Start-Sleep -Milliseconds 800; if(Get-NetTCPConnection -State Listen -LocalPort %PORT% -ErrorAction SilentlyContinue){ exit 1 } else { exit 0 }"
 goto :eof
 
 :ListPortHolders

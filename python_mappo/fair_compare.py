@@ -33,6 +33,7 @@ def _norm(doc: Dict[str, Any], split: str, policy: str, engine: str, rename_poli
         "hardMask": src.get("hardMask", src.get("hardInter", 0)),
         "travel": src.get("travel", 0),
         "setup": src.get("setup", 0),
+        "teardown": src.get("teardown", 0),
         "move": src.get("move", 0),
     }
 
@@ -76,12 +77,12 @@ def main():
     if "runs" in pytorch_doc and "aggregate" in pytorch_doc:
         agg = pytorch_doc["aggregate"]
         rows.extend([
-            {"engine": "pytorch-repeated-aggregate", "split": "seen", "policy": "PyTorch MAPPO", "makespan": agg.get("seen_mappo_makespan_mean", 0), "makespanSd": 0, "completeRate": 0, "soft": 0, "hardExecuted": 0, "hardMask": 0, "travel": 0, "setup": 0, "move": 0},
-            {"engine": "pytorch-repeated-aggregate", "split": "unseen", "policy": "PyTorch MAPPO", "makespan": agg.get("unseen_mappo_makespan_mean", 0), "makespanSd": agg.get("unseen_mappo_makespan_std_across_runs", 0), "completeRate": agg.get("completion_rate_unseen_mean", 0), "soft": 0, "hardExecuted": agg.get("hard_executed_unseen_mean", 0), "hardMask": agg.get("hard_mask_unseen_mean", 0), "travel": 0, "setup": 0, "move": 0},
+            {"engine": "pytorch-repeated-aggregate", "split": "seen", "policy": "PyTorch MAPPO", "makespan": agg.get("seen_mappo_makespan_mean", 0), "makespanSd": 0, "completeRate": 0, "soft": 0, "hardExecuted": 0, "hardMask": 0, "travel": 0, "setup": 0, "teardown": 0, "move": 0},
+            {"engine": "pytorch-repeated-aggregate", "split": "unseen", "policy": "PyTorch MAPPO", "makespan": agg.get("unseen_mappo_makespan_mean", 0), "makespanSd": agg.get("unseen_mappo_makespan_std_across_runs", 0), "completeRate": agg.get("completion_rate_unseen_mean", 0), "soft": 0, "hardExecuted": agg.get("hard_executed_unseen_mean", 0), "hardMask": agg.get("hard_mask_unseen_mean", 0), "travel": 0, "setup": 0, "teardown": 0, "move": 0},
         ])
         for r in pytorch_doc["runs"]:
-            rows.append({"engine": "pytorch-run", "split": "seen", "policy": r["run_label"], "makespan": r["seen_mappo_makespan_mean"], "makespanSd": r["seen_mappo_makespan_std"], "completeRate": r["completion_rate_seen"], "soft": r["soft_seen"], "hardExecuted": r["hard_executed_seen"], "hardMask": r["hard_mask_seen"], "travel": 0, "setup": 0, "move": 0})
-            rows.append({"engine": "pytorch-run", "split": "unseen", "policy": r["run_label"], "makespan": r["unseen_mappo_makespan_mean"], "makespanSd": r["unseen_mappo_makespan_std"], "completeRate": r["completion_rate_unseen"], "soft": r["soft_unseen"], "hardExecuted": r["hard_executed_unseen"], "hardMask": r["hard_mask_unseen"], "travel": r["travel_unseen"], "setup": r["setup_unseen"], "move": r["move_unseen"]})
+            rows.append({"engine": "pytorch-run", "split": "seen", "policy": r["run_label"], "makespan": r["seen_mappo_makespan_mean"], "makespanSd": r["seen_mappo_makespan_std"], "completeRate": r["completion_rate_seen"], "soft": r["soft_seen"], "hardExecuted": r["hard_executed_seen"], "hardMask": r["hard_mask_seen"], "travel": 0, "setup": 0, "teardown": 0, "move": 0})
+            rows.append({"engine": "pytorch-run", "split": "unseen", "policy": r["run_label"], "makespan": r["unseen_mappo_makespan_mean"], "makespanSd": r["unseen_mappo_makespan_std"], "completeRate": r["completion_rate_unseen"], "soft": r["soft_unseen"], "hardExecuted": r["hard_executed_unseen"], "hardMask": r["hard_mask_unseen"], "travel": r["travel_unseen"], "setup": r["setup_unseen"], "teardown": r.get("teardown_unseen", 0), "move": r["move_unseen"]})
     else:
         for split in ["seen", "unseen"]:
             for pol in ["mappo", "nearest", "radiusPriority", "random"]:

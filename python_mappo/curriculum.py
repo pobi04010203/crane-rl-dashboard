@@ -104,6 +104,7 @@ def train_one_level(
             "hardMask": s.get("hardMask", s.get("hardInter", 0)),
             "travel": s["travelTotal"],
             "setup": s["setupTotal"],
+            "teardown": s.get("teardownTotal", 0),
             "move": s["moveTotal"],
         }
         train_log.append(row)
@@ -147,7 +148,7 @@ def evaluate_level(agent: MAPPOAgent, cfg: Dict[str, Any], seen_start: int, seen
 
 
 def write_curve_csv(path: Path, rows: List[Dict[str, Any]]):
-    cols = ["level", "ep", "seed", "makespan", "done", "total", "reward", "soft", "hardExecuted", "hardMask", "travel", "setup", "move"]
+    cols = ["level", "ep", "seed", "makespan", "done", "total", "reward", "soft", "hardExecuted", "hardMask", "travel", "setup", "teardown", "move"]
     with path.open("w", encoding="utf-8", newline="") as f:
         w = csv.DictWriter(f, fieldnames=cols)
         w.writeheader()

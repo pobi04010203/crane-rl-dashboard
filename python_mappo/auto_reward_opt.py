@@ -97,7 +97,16 @@ def _load_layout(path: Path) -> Dict[str, Any]:
     if not cranes or not lifts:
         raise SystemExit(f"layout file {path} must contain non-empty 'cranes' and 'lifts'")
     rz = data.get('restrictedZones') or data.get('restricted_zones') or []
-    return {'cranes': cranes, 'lifts': lifts, 'restrictedZones': rz}
+    out = {'cranes': cranes, 'lifts': lifts, 'restrictedZones': rz}
+    # Optional site dimensions (default 100x100 if absent).
+    for src_key, dst_key in (('siteWidth', 'site_width'), ('site_width', 'site_width'),
+                              ('siteHeight', 'site_height'), ('site_height', 'site_height')):
+        if data.get(src_key) is not None:
+            try:
+                out[dst_key] = float(data[src_key])
+            except (TypeError, ValueError):
+                pass
+    return out
 
 
 def _load_search_space(path: Optional[Path]) -> Dict[str, Dict[str, Any]]:
@@ -132,6 +141,12 @@ def _build_trial_cfg(base_cfg: dict, reward: Dict[str, float], layout: Dict[str,
     cfg = copy.deepcopy(base_cfg)
     cfg.setdefault('reward', {})
     cfg['reward'].update(reward)
+    # Propagate site dimensions from the layout file when present, so trials
+    # train at the same scale as the user's site.
+    if 'site_width' in layout:
+        cfg['site_width'] = float(layout['site_width'])
+    if 'site_height' in layout:
+        cfg['site_height'] = float(layout['site_height'])
     if use_anchor:
         cfg['anchor_layout'] = {
             'cranes': layout['cranes'],
@@ -161,6 +176,7 @@ def _score_user_site(model_path: Path, cfg: dict, layout: Dict[str, Any], weight
     score = score_schedule(result, params={
         'fixed_duration': cfg.get('fixed_duration'),
         'setup_time': cfg.get('setup_time'),
+        'teardown_time': cfg.get('teardown_time'),
         'num_cranes': len(layout['cranes']),
         'num_lifts': len(layout['lifts']),
     }, weights=weights)
@@ -179,6 +195,8 @@ def _run_trial(
     weights: Optional[Dict[str, float]],
     space: Dict[str, Dict[str, Any]],
     device: str,
+    progress_base: int = 0,
+    progress_start_trial: int = 0,
 ) -> float:
     reward = _suggest_reward(trial, space)
     trial_dir = outroot / f"trial_{trial.number:04d}"
@@ -225,7 +243,7 @@ def _run_trial(
         json.dumps(eval_out, ensure_ascii=False, indent=2), encoding='utf-8'
     )
 
-    completed_for_run = min(total_trials, trial.number + 1)
+    completed_for_run = min(total_trials, progress_base + max(0, trial.number - progress_start_trial) + 1)
     _emit_progress({
         'type': 'auto_reward_trial',
         'trial': trial.number,
@@ -288,6 +306,12 @@ def main():
     ap.set_defaults(anchor=True)
     ap.add_argument('--anchor-jitter', type=float, default=5.0)
     ap.add_argument('--score-weights', default=None, help='Optional JSON file with scorer weight overrides')
+    ap.add_argument('--irl-prior', default=None,
+                    help='IRL prior JSON (from python_mappo.irl_from_plays). The inner '
+                         '`weights` field is used as scorer overrides for trial scoring, '
+                         'so the search optimizes for the human-preferred objective. '
+                         'Mutually exclusive with --score-weights — if both are given, '
+                         '--irl-prior wins.')
     ap.add_argument('--search-space', default=None, help='Optional JSON file with search-space overrides')
     ap.add_argument('--device', default='cpu')
     args = ap.parse_args()
@@ -299,12 +323,23 @@ def main():
     episodes = int(args.episodes or base_cfg.get('train_episodes', 150))
 
     weights: Optional[Dict[str, float]] = None
-    if args.score_weights:
+    weights_source: Optional[str] = None
+    if args.irl_prior:
+        ppath = Path(args.irl_prior)
+        prior_doc = json.loads(ppath.read_text(encoding='utf-8'))
+        # IRL output schema: top-level `weights` dict matching scorer category names.
+        prior_w = prior_doc.get('weights') if isinstance(prior_doc, dict) else None
+        if not isinstance(prior_w, dict):
+            raise SystemExit(f"--irl-prior file does not contain a top-level 'weights' dict: {ppath}")
+        weights = {k: float(v) for k, v in prior_w.items() if k in DEFAULT_WEIGHTS}
+        weights_source = f"irl_prior:{ppath.name}"
+    elif args.score_weights:
         wpath = Path(args.score_weights)
         weights = json.loads(wpath.read_text(encoding='utf-8'))
         for k in list(weights.keys()):
             if k not in DEFAULT_WEIGHTS:
                 weights.pop(k)
+        weights_source = f"score_weights:{wpath.name}"
 
     space = _load_search_space(Path(args.search_space) if args.search_space else None)
     outroot = Path(args.outroot)
@@ -320,19 +355,29 @@ def main():
         direction='maximize',
         load_if_exists=True,
     )
+    completed_before = len([t for t in study.trials if t.value is not None])
+    target_trials = max(1, int(args.n_trials))
+    remaining_trials = max(0, target_trials - completed_before)
+    start_trial_number = len(study.trials)
 
     print(f"[auto_reward_opt] study={study_name} storage={storage}", flush=True)
     print(f"[auto_reward_opt] layout cranes={len(layout['cranes'])} lifts={len(layout['lifts'])} zones={len(layout['restrictedZones'])}", flush=True)
-    print(f"[auto_reward_opt] n_trials={args.n_trials} episodes/trial={episodes} anchor={args.anchor} device={args.device}", flush=True)
+    print(f"[auto_reward_opt] target_trials={target_trials} completed={completed_before} remaining={remaining_trials} episodes/trial={episodes} anchor={args.anchor} device={args.device}", flush=True)
+    if weights_source:
+        print(f"[auto_reward_opt] scoring weights override: {weights_source} → {weights}", flush=True)
 
     def _objective(trial):
         return _run_trial(
-            trial, base_cfg, layout, episodes, outroot, args.n_trials,
+            trial, base_cfg, layout, episodes, outroot, target_trials,
             args.anchor, args.anchor_jitter, weights, space, args.device,
+            completed_before, start_trial_number,
         )
 
     try:
-        study.optimize(_objective, n_trials=args.n_trials, gc_after_trial=True)
+        if remaining_trials > 0:
+            study.optimize(_objective, n_trials=remaining_trials, gc_after_trial=True)
+        else:
+            print(f"[auto_reward_opt] target already reached: completed={completed_before} target={target_trials}", flush=True)
     finally:
         _write_best(study, outroot)
 
@@ -351,8 +396,8 @@ def main():
         _emit_progress({
             'type': 'auto_reward_done',
             'studyName': study_name,
-            'completedTrials': len(completed),
-            'totalTrials': args.n_trials,
+            'completedTrials': min(len(completed), target_trials),
+            'totalTrials': target_trials,
             'bestTrial': best.number,
             'bestScore': best.value,
             'bestReward': best.params,

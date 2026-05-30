@@ -85,7 +85,7 @@ def _score_makespan(result: dict, nC: int, nL: int, params: dict) -> Dict:
     score = 100.0 * ideal / ms
     return {
         'score': _clip(score),
-        'detail': (f'makespan {ms:.1f}분 ((양중 {nL}건 / 크레인 {nc_eff}대) × {fixed_d:.0f}분 = {ideal:.1f}분 기준) → '
+        'detail': (f'makespan {ms:.1f}분 ((양중 {nL}건 / 크레인 {nc_eff}대) × {fixed_d:.1f}분 = {ideal:.1f}분 기준) → '
                    f'100 × {ideal:.1f} / {ms:.1f} = {score:.1f}'),
     }
 
@@ -120,7 +120,13 @@ def _per_crane_stats(result: dict, nC: int) -> Optional[dict]:
         if cid not in per_jobs:
             continue
         per_jobs[cid] += 1
-        per_busy[cid] += float(e.get('travel', 0) or 0) + float(e.get('setup', 0) or 0) + float(e.get('duration', 0) or 0)
+        per_busy[cid] += (
+            float(e.get('teardown', 0) or 0)
+            + float(e.get('finalTeardown', 0) or 0)
+            + float(e.get('travel', 0) or 0)
+            + float(e.get('setup', 0) or 0)
+            + float(e.get('duration', 0) or 0)
+        )
     nC_actual = len(crane_ids)
     total_assigned = sum(per_jobs.values())
     if total_assigned > 0:
@@ -156,7 +162,7 @@ def _score_job_balance(stats: Optional[dict]) -> Dict:
 
 
 def _score_time_balance(stats: Optional[dict]) -> Dict:
-    """작업 시간 균형: 각 크레인의 busy time = travel+setup+duration 합.
+    """작업 시간 균형: 각 크레인의 busy time = teardown+travel+setup+duration 합.
     단순 min/max 비율로 점수화."""
     if stats is None:
         return {'score': 100.0, 'detail': '크레인 2대 미만 또는 이벤트 없음 — 만점 처리'}
@@ -167,10 +173,10 @@ def _score_time_balance(stats: Optional[dict]) -> Dict:
     if max_busy <= 0:
         return {'score': 100.0, 'detail': '작업 시간 0 → 100.0'}
     score = _clip(100.0 * min_busy / max_busy)
-    busy_text = ', '.join(f'{k}:{per_busy[k]:.0f}' for k in crane_ids)
+    busy_text = ', '.join(f'{k}:{per_busy[k]:.1f}' for k in crane_ids)
     return {
         'score': score,
-        'detail': f'작업 시간 [{busy_text}] → 100 × {min_busy:.0f}/{max_busy:.0f} = {score:.1f}',
+        'detail': f'작업 시간 [{busy_text}] → 100 × {min_busy:.1f}/{max_busy:.1f} = {score:.1f}',
     }
 
 
@@ -179,7 +185,7 @@ def score_schedule(result: dict, params: Optional[dict] = None, weights: Optiona
 
     Args:
       result: env.run_policy / env.run_policy_layout 결과 (events + summary 필드).
-      params: optional env parameters {fixed_duration, setup_time, num_cranes, num_lifts}.
+      params: optional env parameters {fixed_duration, setup_time, teardown_time, num_cranes, num_lifts}.
               없으면 result에서 추론.
       weights: optional category weight overrides. 합이 0이면 DEFAULT_WEIGHTS 사용.
 
@@ -235,6 +241,7 @@ def main():
     ap.add_argument('--out', default='', help='Optional path to write the score JSON')
     ap.add_argument('--fixed-duration', type=float, default=None)
     ap.add_argument('--setup-time', type=float, default=None)
+    ap.add_argument('--teardown-time', type=float, default=None)
     args = ap.parse_args()
 
     with open(args.inp, encoding='utf-8') as f:
@@ -247,6 +254,8 @@ def main():
         params['fixed_duration'] = args.fixed_duration
     if args.setup_time is not None:
         params['setup_time'] = args.setup_time
+    if args.teardown_time is not None:
+        params['teardown_time'] = args.teardown_time
     out = score_schedule(result, params=params)
     text = json.dumps(out, ensure_ascii=False, indent=2)
     if args.out:

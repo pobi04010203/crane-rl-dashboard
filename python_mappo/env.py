@@ -29,6 +29,7 @@ class Lift:
     id: str
     x: float
     y: float
+    weight_t: float = 10.0
     done: bool = False
     assigned: Optional[str] = None
 
@@ -50,8 +51,22 @@ class CraneSchedulingEnv:
         self.K = int(cfg.get('candidate_k', 5))
         self.fixed_duration = float(cfg.get('fixed_duration', 25.0))
         self.setup_time = float(cfg.get('setup_time', 10.0))
+        self.teardown_time = float(cfg.get('teardown_time', 5.0))
         self.crane_radius = float(cfg.get('crane_radius', 18.0))
+        self.default_lift_weight_t = max(0.0, min(50.0, float(cfg.get('default_lift_weight_t', cfg.get('default_lift_weight', cfg.get('lift_weight_t', 10.0))))))
+        self.lift_weight_min_t = max(0.0, min(50.0, float(cfg.get('lift_weight_min_t', cfg.get('lift_weight_min', self.default_lift_weight_t)))))
+        self.lift_weight_max_t = max(0.0, min(50.0, float(cfg.get('lift_weight_max_t', cfg.get('lift_weight_max', self.default_lift_weight_t)))))
+        if self.lift_weight_max_t < self.lift_weight_min_t:
+            self.lift_weight_min_t, self.lift_weight_max_t = self.lift_weight_max_t, self.lift_weight_min_t
+        self.crane_capacity_curve = self._normalize_capacity_curve(
+            cfg.get('crane_capacity_curve') or cfg.get('rated_load_curve') or cfg.get('ratedLoadCurve')
+        )
         self.max_steps = int(cfg.get('max_steps', 220))
+        # Site dimensions in world units (meters). Default 100x100 matches the
+        # original dashboard convention. Changing this requires retraining: a
+        # model learned on 100m has different geometric scale than one on 200m.
+        self.site_width = float(cfg.get('site_width', cfg.get('site_size', 100.0)))
+        self.site_height = float(cfg.get('site_height', cfg.get('site_size', 100.0)))
         r = cfg.get('reward', {})
         self.r_single = float(r.get('r_single', 10.0))
         self.r_all = float(r.get('r_all', 100.0))
@@ -126,43 +141,129 @@ class CraneSchedulingEnv:
             if random_zones is not None:
                 self.restricted_zones = random_zones
             self.nC = len(anchor_cranes); self.nL = len(anchor_lifts)
+            # 8%/92% margin keeps spawn positions away from the site boundary, matching
+            # the browser's generateScenario(). Scales with site_width/height.
+            x_lo, x_hi = 0.08 * self.site_width, 0.92 * self.site_width
+            y_lo, y_hi = 0.08 * self.site_height, 0.92 * self.site_height
             self.cranes = []
             for i, c in enumerate(anchor_cranes):
-                ax, ay = float(c.get('x', 50.0)), float(c.get('y', 50.0))
+                ax, ay = float(c.get('x', 0.5 * self.site_width)), float(c.get('y', 0.5 * self.site_height))
                 x, y = ax, ay
                 for _ in range(200):
                     if jitter > 0:
-                        x = min(92.0, max(8.0, ax + self._rand(-jitter, jitter)))
-                        y = min(92.0, max(8.0, ay + self._rand(-jitter, jitter)))
+                        x = min(x_hi, max(x_lo, ax + self._rand(-jitter, jitter)))
+                        y = min(y_hi, max(y_lo, ay + self._rand(-jitter, jitter)))
                     if not self._point_in_restricted(x, y):
                         break
                 self.cranes.append(Crane(str(c.get('id', f'C{i+1}')), x, y, x, y, type=str(c.get('type', self.default_crane_type))))
             self.lifts = []
             for i, l in enumerate(anchor_lifts):
-                ax, ay = float(l.get('x', 50.0)), float(l.get('y', 50.0))
+                ax, ay = float(l.get('x', 0.5 * self.site_width)), float(l.get('y', 0.5 * self.site_height))
                 if jitter > 0:
-                    x = min(92.0, max(8.0, ax + self._rand(-jitter, jitter)))
-                    y = min(92.0, max(8.0, ay + self._rand(-jitter, jitter)))
+                    x = min(x_hi, max(x_lo, ax + self._rand(-jitter, jitter)))
+                    y = min(y_hi, max(y_lo, ay + self._rand(-jitter, jitter)))
                 else:
                     x, y = ax, ay
-                self.lifts.append(Lift(str(l.get('id', f'L{i+1}')), x, y))
+                self.lifts.append(Lift(str(l.get('id', f'L{i+1}')), x, y, self._lift_weight_from_dict(l)))
             return self.observe()
         self.restricted_zones = self._normalize_restricted_zones(self.cfg.get('restricted_zones') or self.cfg.get('restrictedZones') or [])
         random_zones = self._maybe_random_restricted_zones()
         if random_zones is not None:
             self.restricted_zones = random_zones
-        # Match browser generateScenario(): cranes and lifts are uniform in the
-        # 0-100 site coordinate frame, inside [8, 92].
+        # Match browser generateScenario(): cranes and lifts are uniform inside the
+        # site, with an 8%/92% margin so they don't hug the boundary.
+        x_lo, x_hi = 0.08 * self.site_width, 0.92 * self.site_width
+        y_lo, y_hi = 0.08 * self.site_height, 0.92 * self.site_height
         self.cranes = []
         for i in range(self.nC):
             for _ in range(200):
-                x, y = self._rand(8.0, 92.0), self._rand(8.0, 92.0)
+                x, y = self._rand(x_lo, x_hi), self._rand(y_lo, y_hi)
                 if not self._point_in_restricted(x, y):
                     break
             self.cranes.append(Crane(f'C{i+1}', x, y, x, y, type=self.default_crane_type))
-        self.lifts = [Lift(f'L{i+1}', self._rand(8.0, 92.0), self._rand(8.0, 92.0)) for i in range(self.nL)]
+        self.lifts = [
+            Lift(f'L{i+1}', self._rand(x_lo, x_hi), self._rand(y_lo, y_hi), self._sample_lift_weight())
+            for i in range(self.nL)
+        ]
         return self.observe()
 
+    def _sample_lift_weight(self) -> float:
+        if self.lift_weight_max_t > self.lift_weight_min_t:
+            return self._rand(self.lift_weight_min_t, self.lift_weight_max_t)
+        return max(0.0, min(50.0, self.default_lift_weight_t))
+
+    def _lift_weight_from_dict(self, lift: Dict) -> float:
+        raw = lift.get('weightT', lift.get('weight_t', lift.get('weight', lift.get('loadWeightT', lift.get('load_weight_t', self.default_lift_weight_t)))))
+        try:
+            return max(0.0, min(50.0, float(raw)))
+        except (TypeError, ValueError):
+            return max(0.0, min(50.0, self.default_lift_weight_t))
+
+    def _normalize_capacity_curve(self, raw_curve) -> List[Tuple[float, float]]:
+        """Return sorted (radius, capacity_t) points for the single crane type.
+
+        Absence of a curve preserves legacy behavior: every lift can use
+        `crane_radius`. When a curve is configured, capacity is linearly
+        interpolated between supplied chart points and no extrapolation is assumed
+        beyond the largest radius in the chart.
+        """
+        pts: List[Tuple[float, float]] = []
+        for p in raw_curve or []:
+            try:
+                if isinstance(p, dict):
+                    r = float(p.get('radius', p.get('r')))
+                    cap = float(p.get('capacityT', p.get('capacity_t', p.get('capacity', p.get('loadT')))))
+                else:
+                    r = float(p[0])
+                    cap = float(p[1])
+            except (TypeError, ValueError, IndexError):
+                continue
+            if math.isfinite(r) and math.isfinite(cap) and r >= 0.0 and cap >= 0.0:
+                pts.append((r, cap))
+        pts.sort(key=lambda x: x[0])
+        dedup: List[Tuple[float, float]] = []
+        for r, cap in pts:
+            if dedup and abs(dedup[-1][0] - r) <= 1e-9:
+                dedup[-1] = (r, cap)
+            else:
+                dedup.append((r, cap))
+        return dedup
+
+    def _capacity_at_radius(self, radius: float) -> Optional[float]:
+        # Stair (step) interpretation matching the dashboard preview: for r in
+        # (r_{i-1}, r_i] the capacity drops to c_i — i.e. between tabulated points
+        # we conservatively use the lower-capacity (larger-radius) endpoint.
+        pts = self.crane_capacity_curve
+        if not pts:
+            return None
+        r = max(0.0, float(radius))
+        if r <= pts[0][0]:
+            return pts[0][1]
+        for (r1, _c1), (r2, c2) in zip(pts, pts[1:]):
+            if r1 < r <= r2:
+                return c2
+        return None
+
+    def _max_radius_for_weight(self, weight_t: float) -> float:
+        # Step semantics: in (r_{i-1}, r_i] the rating is c_i, so a lift of weight w
+        # is allowed out to r_i whenever c_i >= w. The initial flat region [0, r_0]
+        # carries c_0.
+        pts = self.crane_capacity_curve
+        if not pts:
+            return self.crane_radius
+        w = max(0.0, float(weight_t))
+        best: Optional[float] = None
+        if pts[0][1] + 1e-9 >= w:
+            best = pts[0][0]
+        for (_r1, _c1), (r2, c2) in zip(pts, pts[1:]):
+            if c2 + 1e-9 >= w:
+                best = r2 if best is None else max(best, r2)
+        if best is None:
+            return -1.0
+        return min(self.crane_radius, max(0.0, best))
+
+    def _lift_max_radius(self, lift: Lift) -> float:
+        return self._max_radius_for_weight(getattr(lift, 'weight_t', self.default_lift_weight_t))
 
     def _normalize_restricted_zones(self, zones: Optional[List[Dict]]) -> List[Dict]:
         out = []
@@ -203,14 +304,14 @@ class CraneSchedulingEnv:
         # Inclusive integer in [cmin, cmax]
         n = cmin + int(self._rng() * (cmax - cmin + 1))
         n = max(cmin, min(cmax, n))
-        site_lo, site_hi = 0.0, 100.0
+        x_hi, y_hi = self.site_width, self.site_height
         zones: List[Dict] = []
         for i in range(n):
             w = self._rand(wmin, wmax)
             h = self._rand(hmin, hmax)
-            # Clamp top-left so the rectangle stays inside [0, 100].
-            x1 = self._rand(site_lo, max(site_lo, site_hi - w))
-            y1 = self._rand(site_lo, max(site_lo, site_hi - h))
+            # Clamp top-left so the rectangle stays inside the site.
+            x1 = self._rand(0.0, max(0.0, x_hi - w))
+            y1 = self._rand(0.0, max(0.0, y_hi - h))
             zones.append({'id': f'RZ{i+1}', 'type': 'rect',
                           'x1': x1, 'y1': y1, 'x2': x1 + w, 'y2': y1 + h})
         return zones
@@ -252,14 +353,16 @@ class CraneSchedulingEnv:
         sx, sy = start; gx, gy = goal
         if self._point_in_restricted(sx, sy) or self._point_in_restricted(gx, gy):
             return None, []
-        if not self.restricted_zones or not self._path_blocked_by_restricted(sx, sy, gx, gy):
-            return dist(start, goal), [start, goal]
+        sg_dist = dist(start, goal)
+        direct_blocked = bool(self.restricted_zones) and self._path_blocked_by_restricted(sx, sy, gx, gy)
+        if not direct_blocked:
+            return sg_dist, [start, goal]
         clearance = float(self.cfg.get('restricted_clearance', 1.0))
         nodes = [start, goal]
         for z in self.restricted_zones:
             for px, py in [(z['x1']-clearance, z['y1']-clearance), (z['x1']-clearance, z['y2']+clearance),
                            (z['x2']+clearance, z['y1']-clearance), (z['x2']+clearance, z['y2']+clearance)]:
-                px, py = max(0.0, min(100.0, px)), max(0.0, min(100.0, py))
+                px, py = max(0.0, min(self.site_width, px)), max(0.0, min(self.site_height, py))
                 if not self._point_in_restricted(px, py):
                     nodes.append((px, py))
         # Deduplicate near-identical points.
@@ -272,9 +375,12 @@ class CraneSchedulingEnv:
         graph = [[] for _ in range(n)]
         for i in range(n):
             for j in range(i+1, n):
-                if not self._path_blocked_by_restricted(nodes[i][0], nodes[i][1], nodes[j][0], nodes[j][1]):
-                    w = dist(nodes[i], nodes[j])
-                    graph[i].append((j, w)); graph[j].append((i, w))
+                ax, ay = nodes[i]
+                bx, by = nodes[j]
+                if self._path_blocked_by_restricted(ax, ay, bx, by):
+                    continue
+                w = dist(nodes[i], nodes[j])
+                graph[i].append((j, w)); graph[j].append((i, w))
         dists = [float('inf')] * n; prev = [-1] * n
         dists[0] = 0.0
         # Min-heap Dijkstra: O((n + edges) log n) vs the previous O(n²) linear-scan.
@@ -331,7 +437,12 @@ class CraneSchedulingEnv:
             raise ValueError('크레인 초기/setup 위치가 제한 구역 안에 있습니다: ' + ', '.join(invalid_cranes))
         self.lifts = []
         for i, l in enumerate(lifts):
-            self.lifts.append(Lift(str(l.get('id', f'L{i+1}')), float(l.get('x', 20+i*5)), float(l.get('y', 40))))
+            self.lifts.append(Lift(
+                str(l.get('id', f'L{i+1}')),
+                float(l.get('x', 20+i*5)),
+                float(l.get('y', 40)),
+                self._lift_weight_from_dict(l),
+            ))
         return self.observe()
 
     def run_policy_layout(self, policy: str, cranes: List[Dict], lifts: List[Dict], model=None, greedy=True, restricted_zones: Optional[List[Dict]] = None):
@@ -349,6 +460,16 @@ class CraneSchedulingEnv:
                 actions=[0 for _ in range(self.nC)]
             *_ , rewards, done, info = self.step(actions)
             total_reward += float(np.sum(rewards))
+        # step() only applies final teardowns when every lift completed
+        # (done_count >= nL). When the episode ends via the max_steps cap with
+        # partial completion, each crane's last actual lift still represents work
+        # that physically needs a teardown — apply it here so the Gantt shows
+        # the closing teardown bar regardless of completion status. The
+        # finalTeardownApplied guard prevents double-application when step()
+        # already ran this on the full-completion path. rewards=None keeps the
+        # training reward dynamics for run_policy() unchanged (this method is
+        # only used by /api/plan/run, not by the training loop).
+        self._apply_final_teardowns(rewards=None)
         s=self.summary(); s['reward']=total_reward
         return s
 
@@ -362,35 +483,111 @@ class CraneSchedulingEnv:
         cur = (crane.setup_x, crane.setup_y)
         lp = (lift.x, lift.y)
         candidates = []
+        fallback_candidates = []
         d = dist(cur, lp)
-        if d <= self.crane_radius + 1e-9:
+        max_radius = self._lift_max_radius(lift)
+        if max_radius < -1e-9:
+            return crane.setup_x, crane.setup_y, True, True, [], 0.0
+        # Legal setup region is the whole disk(lift, max_radius). `inner_fraction`
+        # controls how much of that disk is sampled; the default 1.0 uses the full
+        # allowed radius area, including points close to the boundary.
+        inner_fraction = float(self.cfg.get('lift_setup_inner_fraction', 0.85))
+        inner_fraction = max(0.0, min(1.0, inner_fraction))
+        target_radius = max_radius * inner_fraction
+        if d <= target_radius + 1e-9:
             candidates.append((crane.setup_x, crane.setup_y, True))
-        if d > self.crane_radius + 1e-9:
-            # Move along current-setup -> lift line, stopping crane_radius away from lift.
-            ratio = (d - self.crane_radius) / max(d, 1e-9)
+        if d > target_radius + 1e-9:
+            # Walk along current-setup -> lift line and stop INSIDE the disk at
+            # target_radius — not on the boundary.
+            ratio = (d - target_radius) / max(d, 1e-9)
             nx = crane.setup_x + (lift.x - crane.setup_x) * ratio
             ny = crane.setup_y + (lift.y - crane.setup_y) * ratio
             candidates.append((nx, ny, False))
-        # If the direct setup point/path is blocked, try setup points around the lift.
-        # This allows lifts inside a restricted zone while keeping the crane outside.
-        for k in range(16):
-            ang = 2 * math.pi * k / 16.0
-            sx = lift.x + math.cos(ang) * self.crane_radius
-            sy = lift.y + math.sin(ang) * self.crane_radius
-            if 0 <= sx <= 100 and 0 <= sy <= 100:
-                candidates.append((sx, sy, False))
-        best = None
-        for sx, sy, same in candidates:
-            actual = dist((sx, sy), lp)
-            if actual > self.crane_radius + 1e-6:
+        # If the direct setup point/path is blocked, try setup points throughout the
+        # allowed disk area. The sqrt spacing gives roughly even area coverage instead
+        # of concentrating every fallback on the outer max-radius circumference.
+        try:
+            area_rings = int(self.cfg.get('lift_setup_area_rings', 4))
+        except (TypeError, ValueError):
+            area_rings = 4
+        try:
+            area_angles = int(self.cfg.get('lift_setup_area_angles', 16))
+        except (TypeError, ValueError):
+            area_angles = 16
+        area_rings = max(1, min(12, area_rings))
+        area_angles = max(4, min(64, area_angles))
+        sample_outer_radius = target_radius if target_radius > 1e-9 else max_radius
+        disk_radii = [0.0]
+        for i in range(1, area_rings + 1):
+            disk_radii.append(sample_outer_radius * math.sqrt(i / area_rings))
+        if target_radius > 1e-9:
+            disk_radii.append(target_radius)
+        unique_radii = []
+        for rr in disk_radii:
+            rr = max(0.0, min(max_radius, rr))
+            if all(abs(rr - seen) > 1e-6 for seen in unique_radii):
+                unique_radii.append(rr)
+        for ri, rr in enumerate(unique_radii):
+            if rr <= 1e-9:
+                if 0 <= lift.x <= self.site_width and 0 <= lift.y <= self.site_height:
+                    candidates.append((lift.x, lift.y, False))
                 continue
-            path_dist, path = self._shortest_accessible_path(cur, (sx, sy))
-            if path_dist is None:
-                continue
-            direct_move = dist(cur, (sx, sy))
-            score = (0 if same else 1, path_dist)
-            if best is None or score < best[0]:
-                best = (score, sx, sy, same, path, direct_move)
+            offset = (math.pi / area_angles) if (ri % 2) else 0.0
+            for k in range(area_angles):
+                ang = 2 * math.pi * k / area_angles + offset
+                sx = lift.x + math.cos(ang) * rr
+                sy = lift.y + math.sin(ang) * rr
+                if 0 <= sx <= self.site_width and 0 <= sy <= self.site_height:
+                    candidates.append((sx, sy, False))
+        if sample_outer_radius < max_radius - 1e-6:
+            for k in range(area_angles):
+                ang = 2 * math.pi * k / area_angles
+                sx = lift.x + math.cos(ang) * max_radius
+                sy = lift.y + math.sin(ang) * max_radius
+                if 0 <= sx <= self.site_width and 0 <= sy <= self.site_height:
+                    fallback_candidates.append((sx, sy, False))
+
+        def choose_best(candidate_list):
+            # Pre-screen candidates by geometry (cheap) before path planning. We then try
+            # `same=True` first (it wins lex order regardless of distance) and prune the
+            # `same=False` search by direct distance — the path distance is a lower-bound
+            # for the visibility-graph result, so once we have a viable path of length D
+            # we can skip any remaining candidate whose direct distance >= D.
+            same_true_cand = None
+            same_false_scored = []
+            for sx, sy, same in candidate_list:
+                actual = dist((sx, sy), lp)
+                if actual > max_radius + 1e-6:
+                    continue
+                direct = dist(cur, (sx, sy))
+                if same:
+                    if same_true_cand is None:
+                        same_true_cand = (sx, sy, direct)
+                else:
+                    same_false_scored.append((direct, sx, sy))
+            selected = None
+            if same_true_cand is not None:
+                sx, sy, direct = same_true_cand
+                path_dist, path = self._shortest_accessible_path(cur, (sx, sy))
+                if path_dist is not None:
+                    selected = ((0, path_dist), sx, sy, True, path, direct)
+            if selected is None:
+                same_false_scored.sort(key=lambda t: t[0])
+                best_pd = float('inf')
+                for direct, sx, sy in same_false_scored:
+                    if direct >= best_pd:
+                        break
+                    path_dist, path = self._shortest_accessible_path(cur, (sx, sy))
+                    if path_dist is None:
+                        continue
+                    if path_dist < best_pd:
+                        best_pd = path_dist
+                        selected = ((1, path_dist), sx, sy, False, path, direct)
+            return selected
+
+        best = choose_best(candidates)
+        if best is None:
+            best = choose_best(fallback_candidates)
         if best is not None:
             _, sx, sy, same, path, direct_move = best
             return sx, sy, same, False, path, direct_move
@@ -404,7 +601,7 @@ class CraneSchedulingEnv:
         c, l = self.cranes[ci], self.lifts[li]
         # Cache key includes the crane state fields candidate_outcome actually reads,
         # so any mutation (mid-step assignment or reset) yields a fresh key and miss.
-        key = (ci, c.available, c.setup_x, c.setup_y, li)
+        key = (ci, c.available, c.setup_x, c.setup_y, c.jobs, li)
         cached = self._co_cache.get(key)
         if cached is not None:
             return cached
@@ -412,11 +609,37 @@ class CraneSchedulingEnv:
         path_move = sum(dist(move_path[i-1], move_path[i]) for i in range(1, len(move_path))) if move_path else direct_move
         move = path_move
         travel = move / 10.0
-        setup = 0.0 if same else self.setup_time
+        setup = 0.0 if (same and c.jobs > 0) else self.setup_time
+        teardown = self.teardown_time if (not same and c.jobs > 0) else 0.0
         start = c.available
-        finish = start + travel + setup + self.fixed_duration
+        teardown_start = start
+        travel_start = teardown_start + teardown
+        setup_start = travel_start + travel
+        lift_start = setup_start + setup
+        finish = lift_start + self.fixed_duration
+        weight_t = max(0.0, min(50.0, float(getattr(l, 'weight_t', self.default_lift_weight_t))))
+        max_radius = self._lift_max_radius(l)
         actual = dist((sx, sy), (l.x, l.y))
-        result = dict(ci=ci, li=li, sx=sx, sy=sy, same=same, move=move, directMove=direct_move, detour=max(0.0, move-direct_move), movePath=move_path, travel=travel, setup=setup, start=start, finish=finish, actual=actual, restricted=restricted)
+        capacity_at_actual = self._capacity_at_radius(actual)
+        capacity_margin = None if capacity_at_actual is None else capacity_at_actual - weight_t
+        if (not restricted) and max_radius < -1e-9:
+            restricted = True
+        if (not restricted) and actual > max_radius + 1e-6:
+            restricted = True
+        if (not restricted) and capacity_margin is not None and capacity_margin < -1e-6:
+            restricted = True
+        result = dict(
+            ci=ci, li=li, sx=sx, sy=sy, same=same,
+            move=move, directMove=direct_move, detour=max(0.0, move-direct_move), movePath=move_path,
+            travel=travel, setup=setup, teardown=teardown,
+            start=start, finish=finish, actual=actual, maxRadius=max_radius,
+            weightT=weight_t, capacityAtActual=capacity_at_actual, capacityMargin=capacity_margin,
+            restricted=restricted,
+            teardownStart=teardown_start, teardownFinish=travel_start,
+            travelStart=travel_start, travelFinish=setup_start,
+            setupStart=setup_start, setupFinish=lift_start,
+            liftStart=lift_start, liftFinish=finish,
+        )
         self._co_cache[key] = result
         return result
 
@@ -427,7 +650,11 @@ class CraneSchedulingEnv:
         hard = soft = 0
         planned = planned or []
         for e in self.events + planned:
-            if not self._overlaps(out['start'], out['finish'], e['start'], e['finish']):
+            out_start = out.get('liftStart', out['start'])
+            out_finish = out.get('liftFinish', out['finish'])
+            e_start = e.get('liftStart', e['start'])
+            e_finish = e.get('liftFinish', e['finish'])
+            if not self._overlaps(out_start, out_finish, e_start, e_finish):
                 continue
             cd = dist((out['sx'], out['sy']), (e['radiusCenterX'], e['radiusCenterY']))
             hard_lim = out['actual'] + e['actualLiftRadius']
@@ -437,6 +664,30 @@ class CraneSchedulingEnv:
             elif cd < soft_lim - 1e-9:
                 soft += 1
         return hard, soft
+
+    def _apply_final_teardowns(self, rewards: Optional[np.ndarray] = None):
+        if self.teardown_time <= 0:
+            return
+        for ci, c in enumerate(self.cranes):
+            if c.jobs <= 0:
+                continue
+            last = None
+            for e in reversed(self.events):
+                if e.get('craneIndex') == ci:
+                    last = e
+                    break
+            if last is None or last.get('finalTeardownApplied'):
+                continue
+            start = float(last.get('liftFinish', last.get('finish', c.available)))
+            finish = start + self.teardown_time
+            last['finalTeardown'] = self.teardown_time
+            last['finalTeardownStart'] = start
+            last['finalTeardownFinish'] = finish
+            last['finalTeardownApplied'] = True
+            last['finish'] = max(float(last.get('finish', start)), finish)
+            c.available = max(float(c.available), finish)
+            if rewards is not None and ci < len(rewards):
+                rewards[ci] += self._coef(ci, 'p_time') * self.teardown_time
 
     def candidate_actions(self, ci: int, reserved: Optional[set] = None) -> List[Optional[int]]:
         reserved = reserved or set()
@@ -480,16 +731,16 @@ class CraneSchedulingEnv:
         nearby = sum(1 for x in self.lifts if not x.done and dist((x.x, x.y), (l.x, l.y)) <= self.crane_radius)
         row[5] = 1.0
         row[6] = 1.0 if out['same'] else 0.0
-        row[7] = out['move'] / 100.0
+        row[7] = out['move'] / max(1.0, self.site_width)
         row[8] = out['travel'] / 20.0
         row[9] = out['setup'] / max(1.0, self.setup_time)
         row[10] = out['finish'] / 500.0
-        row[11] = out['actual'] / max(1.0, self.crane_radius)
+        row[11] = out['actual'] / max(1.0, out.get('maxRadius') or self.crane_radius)
         row[12] = hard / 5.0
         row[13] = soft / 5.0
         row[14] = nearby / rem
-        row[15] = l.x / 100.0
-        row[16] = l.y / 100.0
+        row[15] = l.x / max(1.0, self.site_width)
+        row[16] = l.y / max(1.0, self.site_height)
 
     def observe(self):
         # Pre-allocate output arrays once per call rather than building nested Python
@@ -504,8 +755,8 @@ class CraneSchedulingEnv:
             cands = self.candidate_actions(ci)
             # Local-features prefix is identical across all K candidates of this crane;
             # broadcast it into rows once instead of repeating per candidate.
-            obs[ci, :, 0] = c.setup_x / 100.0
-            obs[ci, :, 1] = c.setup_y / 100.0
+            obs[ci, :, 0] = c.setup_x / max(1.0, self.site_width)
+            obs[ci, :, 1] = c.setup_y / max(1.0, self.site_height)
             obs[ci, :, 2] = c.available / 500.0
             obs[ci, :, 3] = c.jobs / nL_norm
             obs[ci, :, 4] = done_frac
@@ -584,10 +835,20 @@ class CraneSchedulingEnv:
             c, l = self.cranes[ci], self.lifts[li]
             event = {
                 'craneId': c.id, 'craneIndex': ci, 'liftId': l.id, 'liftIndex': li,
-                'start': out['start'], 'finish': out['finish'], 'travel': out['travel'], 'setup': out['setup'], 'duration': self.fixed_duration,
+                'start': out['start'], 'finish': out['finish'],
+                'teardown': out['teardown'], 'travel': out['travel'], 'setup': out['setup'], 'duration': self.fixed_duration,
+                'teardownStart': out['teardownStart'], 'teardownFinish': out['teardownFinish'],
+                'travelStart': out['travelStart'], 'travelFinish': out['travelFinish'],
+                'setupStart': out['setupStart'], 'setupFinish': out['setupFinish'],
+                'liftStart': out['liftStart'], 'liftFinish': out['liftFinish'],
                 'fromX': c.setup_x, 'fromY': c.setup_y, 'toX': out['sx'], 'toY': out['sy'],
                 'radiusCenterX': out['sx'], 'radiusCenterY': out['sy'], 'liftX': l.x, 'liftY': l.y,
-                'actualLiftRadius': out['actual'], 'craneRadius': self.crane_radius, 'dangerRadius': self.crane_radius,
+                'actualLiftRadius': out['actual'],
+                'ratedMaxRadius': out.get('maxRadius', self.crane_radius),
+                'loadWeightT': out.get('weightT', self.default_lift_weight_t),
+                'capacityAtActualT': out.get('capacityAtActual'),
+                'capacityMarginT': out.get('capacityMargin'),
+                'craneRadius': self.crane_radius, 'dangerRadius': self.crane_radius,
                 'sameRadius': out['same'], 'softConflict': soft, 'hardMask': hard, 'restrictedMask': restricted_here,
                 'restrictedViolation': bool(out.get('restricted')), 'move': out['move'], 'directMove': out.get('directMove', out['move']),
                 'restrictedDetourDistance': out.get('detour', 0.0),
@@ -607,6 +868,7 @@ class CraneSchedulingEnv:
         self.events.extend(planned)
         done = self.is_done()
         if self.done_count() >= self.nL:
+            self._apply_final_teardowns(rewards)
             denom = max(1, self.nC)
             for ci in range(self.nC):
                 rewards[ci] += self._coef(ci, 'r_all') / denom
@@ -634,13 +896,21 @@ class CraneSchedulingEnv:
             'restrictedZones': list(self.restricted_zones),
             'travelTotal': sum(e.get('travel',0.0) for e in self.events),
             'setupTotal': sum(e.get('setup',0.0) for e in self.events),
+            'teardownTotal': sum(e.get('teardown',0.0) + e.get('finalTeardown',0.0) for e in self.events),
             'moveTotal': sum(e.get('move',0.0) for e in self.events),
             'restrictedDetourDistance': sum(e.get('restrictedDetourDistance',0.0) for e in self.events),
             'actualLiftRadiusAvg': float(np.mean([e['actualLiftRadius'] for e in self.events])) if self.events else 0.0,
+            'ratedMaxRadiusAvg': float(np.mean([e.get('ratedMaxRadius', self.crane_radius) for e in self.events])) if self.events else 0.0,
+            'loadWeightAvgT': float(np.mean([e.get('loadWeightT', self.default_lift_weight_t) for e in self.events])) if self.events else 0.0,
+            'loadWeightMaxT': float(np.max([e.get('loadWeightT', self.default_lift_weight_t) for e in self.events])) if self.events else 0.0,
+            'capacityMarginMinT': float(np.min([e.get('capacityMarginT') for e in self.events if e.get('capacityMarginT') is not None])) if any(e.get('capacityMarginT') is not None for e in self.events) else None,
             'softInterferenceRadiusAvg': float(np.mean([e.get('craneRadius', self.crane_radius) for e in self.events])) if self.events else 0.0,
             'actualDangerRadiusAvg': float(np.mean([e['dangerRadius'] for e in self.events])) if self.events else 0.0,
             'events': list(self.events),
             'cranes': [asdict(c) for c in self.cranes],
+            'lifts': [asdict(l) for l in self.lifts],
+            'siteWidth': float(self.site_width),
+            'siteHeight': float(self.site_height),
         }
 
     def run_policy(self, policy: str, model=None, seed: int = 0, greedy=True):
