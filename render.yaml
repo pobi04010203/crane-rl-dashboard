@@ -1,0 +1,37 @@
+# Render service config for the public game-IRL deployment.
+#
+# Usage:
+#   1. Push this file to the GitHub repo's default branch.
+#   2. On Render, click "New +" → "Blueprint" → connect this repo.
+#      Render reads this file and provisions the service automatically.
+#   3. After the first deploy, get the public URL from the Render dashboard.
+#
+# Free-tier caveats:
+#   • Ephemeral filesystem — human_plays/, human_preferences/, irl_priors/
+#     are wiped on every redeploy and on cold-start after idle sleep.
+#     Free tier intentionally does NOT support persistent disks. For real
+#     data retention upgrade to a Starter plan (adds a 1 GB persistent disk
+#     mountable at /opt/render/project/src/).
+#   • Sleeps after ~15 min of no traffic; first request after sleep takes
+#     ~30 s to wake up.
+#   • 750 web service hours/month per account.
+services:
+  - type: web
+    name: crane-rl-dash-game
+    runtime: python
+    plan: free
+    region: oregon
+    branch: main
+    buildCommand: pip install -r requirements.txt
+    startCommand: python app.py
+    envVars:
+      # Render injects PORT automatically; the app reads it.
+      - key: HOST
+        value: 0.0.0.0
+      # Game endpoints public; training / model endpoints stay gated.
+      - key: CRANE_PUBLIC_GAME
+        value: "1"
+      # Disable Python's stdout buffering so Render's log stream is live.
+      - key: PYTHONUNBUFFERED
+        value: "1"
+    autoDeploy: true

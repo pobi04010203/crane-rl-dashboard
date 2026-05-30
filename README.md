@@ -42,6 +42,32 @@ npm run serve
 
 자세한 학습 동작·산출물·seed split 규칙은 [`python_mappo/README.md`](python_mappo/README.md) 참고.
 
+## 게임 모드 공개 배포 (Render 무료 tier)
+
+게임 탭(`사람 풀이 (게임)`)을 일반 사용자에게 공개해 plays + 선호 라벨을 수집하려는 경우, 본 저장소를 그대로 Render에 연결하면 됩니다. 학습/모델 엔드포인트는 외부에 노출되지 않습니다.
+
+1. 본 저장소를 GitHub에 푸시 (이미 푸시되어 있음).
+2. https://dashboard.render.com → **New +** → **Blueprint** → GitHub 저장소 선택.
+3. Render가 루트의 `render.yaml`을 읽어 service를 자동 프로비저닝합니다 (Python runtime, `requirements.txt`만 설치, `python app.py`로 기동).
+4. Deploy가 끝나면 Render가 부여한 `https://crane-rl-dash-game.onrender.com` 같은 URL로 접속 → "사람 풀이 (게임)" 탭이 바로 나옵니다.
+
+### 환경 변수 (Blueprint가 자동 설정)
+- `HOST=0.0.0.0`: 외부 바인딩
+- `CRANE_PUBLIC_GAME=1`: `/api/game/*` 만 외부 공개. `/api/train/*`, `/api/auto-reward/*`, `/api/plan/run`, `/api/config`, `/api/models/*` 는 여전히 401 (토큰 미설정 + 비-loopback 차단)
+- `PYTHONUNBUFFERED=1`: 로그 즉시 flush
+- 추가로 본인 토큰을 발급해 관리자 전용 엔드포인트만 본인이 사용하려면 `CRANE_DASHBOARD_TOKEN=<random_secret>` 설정. 그러면 비-게임 엔드포인트는 `X-Crane-Token: <random_secret>` 헤더 있어야 통과.
+
+### 무료 tier 제약
+- **디스크가 ephemeral**: `human_plays/`, `human_preferences/`, `irl_priors/` 는 매 deploy/cold-start 시 사라집니다. 실제 데이터 수집은 Starter 플랜 ($7/월) + persistent disk 추가가 필요 (`render.yaml` 의 `disk:` 블록 활성화). 또는 SQLite 전환 + Litestream으로 S3·R2 sync.
+- **15분 idle 후 sleep**: 첫 요청 시 ~30초 깨어나는 동안 대기.
+- **750 web hours/month**: 단일 서비스라면 365×24=8760이 안 되므로 한 달 내내 켜진 상태로 두려면 시간이 모자람. idle sleep으로 시간 절약됨.
+
+### 의존성 최소화
+Render 배포용 `requirements.txt` 는 `pyyaml + numpy` 만. PyTorch는 의도적으로 제외 (700MB+ → 무료 tier 메모리 초과). 즉 외부 배포본에서는 AI 모델 로딩/추론 (`/api/plan/run` 의 mappo policy, auto_reward 학습) 이 동작하지 않습니다 — 본 배포본의 목적은 *게임 데이터 수집 + IRL 분석*에 한정.
+
+### 데이터 회수
+플레이가 누적되면 Render dashboard 의 **Shell** 탭에서 `tar czf /tmp/plays.tar.gz human_plays human_preferences irl_priors` 후 다운로드. 또는 SQLite/외부 스토리지 백업 자동화.
+
 ## 현재 범위 (Stage-1)
 
 - 3 cranes / 24 lifts

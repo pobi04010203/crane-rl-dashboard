@@ -1,0 +1,7 @@
+# Runtime deps for the public game-IRL deployment (Render free tier).
+# pyyaml + numpy are everything the game / IRL / scorer / cross-validation
+# pipeline needs. The /api/plan/run AI-policy endpoint (which loads a torch
+# MAPPO model) is NOT used by the deployed game tab; torch is intentionally
+# omitted to fit comfortably inside the 512 MB RAM cap.
+pyyaml>=6.0
+numpy>=1.24

@@ -17,6 +17,12 @@ LATEST_AUTO_REWARD_JOB_ID = None
 PROGRESS_RETAIN = 2000
 DASHBOARD_TOKEN = os.environ.get('CRANE_DASHBOARD_TOKEN', '').strip()
 ALLOWED_STATIC_PATHS = {'/', '/index.html'}
+# Public-game mode: when CRANE_PUBLIC_GAME=1, /api/game/* paths bypass the
+# token / loopback gate. Intended for Render-style public deployments where
+# anyone can play and submit. Training / model / config endpoints stay gated
+# so RL runs and stored credentials can't be triggered externally.
+PUBLIC_GAME_MODE = os.environ.get('CRANE_PUBLIC_GAME', '').strip().lower() in ('1', 'true', 'yes', 'on')
+PUBLIC_GAME_PREFIXES = ('/api/game/',)
 
 
 def _host_name(host_header: str) -> str:
@@ -496,6 +502,13 @@ class Handler(SimpleHTTPRequestHandler):
         super().end_headers()
 
     def _require_api_access(self):
+        # Public-game mode: /api/game/* bypasses auth so external players can
+        # submit plays without a token. Everything else still goes through
+        # the token / loopback gate.
+        if PUBLIC_GAME_MODE:
+            path = urllib.parse.urlparse(self.path).path
+            if any(path.startswith(p) for p in PUBLIC_GAME_PREFIXES):
+                return True
         if DASHBOARD_TOKEN:
             supplied = self.headers.get('X-Crane-Token', '')
             auth = self.headers.get('Authorization', '')
