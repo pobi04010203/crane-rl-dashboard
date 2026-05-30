@@ -158,12 +158,17 @@ def main():
     report = compare(Path(args.baseline), Path(args.with_prior))
     if args.out:
         out_path = Path(args.out)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+        ref = str(out_path)
     else:
-        from .human_play import ROOT
-        out_path = ROOT / "irl_priors" / f"ab_report_{time.strftime('%Y%m%d_%H%M%S')}.json"
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"wrote {out_path}")
+        try:
+            from .storage import save_irl_artifact, IRL_KIND_AB_REPORT
+        except ImportError:
+            from storage import save_irl_artifact, IRL_KIND_AB_REPORT
+        ref = save_irl_artifact(IRL_KIND_AB_REPORT, report,
+                                 label=f"cli:{Path(args.baseline).name}_vs_{Path(args.with_prior).name}")
+    print(f"wrote {ref}")
     print(f"baseline best={report['baseline'].get('best_score')} mean={report['baseline'].get('score_mean')}")
     print(f"with_prior best={report['with_prior'].get('best_score')} mean={report['with_prior'].get('score_mean')}")
     print(f"delta best={report.get('delta_best_score')} mean={report.get('delta_mean_score')}")

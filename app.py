@@ -1115,18 +1115,14 @@ class Handler(SimpleHTTPRequestHandler):
 
     def _handle_game_irl_latest(self, parsed):
         try:
-            priors_dir = ROOT / 'irl_priors'
-            if not priors_dir.exists():
+            from python_mappo.storage import latest_irl_artifact, IRL_KIND_PRIOR
+            entry = latest_irl_artifact(IRL_KIND_PRIOR)
+            if entry is None:
                 return _send_json(self, {'ok': True, 'prior': None})
-            files = sorted(priors_dir.glob('irl_prior_*.json'))
-            if not files:
-                return _send_json(self, {'ok': True, 'prior': None})
-            latest = files[-1]
-            doc = json.loads(latest.read_text(encoding='utf-8'))
             return _send_json(self, {
                 'ok': True,
-                'prior': doc,
-                'path': str(latest.relative_to(ROOT)),
+                'prior': entry['doc'],
+                'path': entry['summary']['path'],
             })
         except Exception as e:
             return _send_json(self, {'ok': False, 'message': str(e)}, 500)
@@ -1136,33 +1132,41 @@ class Handler(SimpleHTTPRequestHandler):
         weights and compare against DEFAULT_WEIGHTS. Read-only — no training,
         no auto_reward_opt invocation."""
         try:
-            from python_mappo.cross_validate_irl import cross_validate
+            from python_mappo.cross_validate_irl import cross_validate, _load_irl_weights_from_doc
+            from python_mappo.storage import load_irl_artifact, save_irl_artifact, IRL_KIND_CROSS_VALIDATE
             qs = urllib.parse.parse_qs(parsed.query)
             prior_rel = qs.get('prior', [None])[0]
             run_rel = qs.get('run', [None])[0]
             if not prior_rel or not run_rel:
                 return _send_json(self, {'ok': False, 'message': 'prior= and run= query params required'}, 400)
-            prior_path = (ROOT / prior_rel).resolve()
+            # Prior ref may be a Postgres key or a relative file path.
+            if prior_rel.startswith('pg:'):
+                prior_doc = load_irl_artifact(prior_rel)
+                if prior_doc is None:
+                    return _send_json(self, {'ok': False, 'message': f'prior not found: {prior_rel}'}, 404)
+                prior_for_cv = prior_doc
+            else:
+                prior_path = (ROOT / prior_rel).resolve()
+                allowed_prior_root = (ROOT / 'irl_priors').resolve()
+                try:
+                    prior_path.relative_to(allowed_prior_root)
+                except ValueError:
+                    return _send_json(self, {'ok': False, 'message': 'file priors must live under irl_priors/'}, 400)
+                if not prior_path.exists():
+                    return _send_json(self, {'ok': False, 'message': f'prior file not found: {prior_rel}'}, 404)
+                prior_for_cv = prior_path
             run_path = (ROOT / run_rel).resolve()
-            # Confine paths to expected subtrees to prevent traversal attacks.
-            allowed_prior_root = (ROOT / 'irl_priors').resolve()
             allowed_run_root = (ROOT / 'python_mappo' / 'auto_reward_runs').resolve()
             try:
-                prior_path.relative_to(allowed_prior_root)
                 run_path.relative_to(allowed_run_root)
             except ValueError:
-                return _send_json(self, {'ok': False, 'message': 'paths must be under irl_priors/ and python_mappo/auto_reward_runs/'}, 400)
-            if not prior_path.exists():
-                return _send_json(self, {'ok': False, 'message': f'prior file not found: {prior_rel}'}, 404)
+                return _send_json(self, {'ok': False, 'message': 'run dir must be under python_mappo/auto_reward_runs/'}, 400)
             if not run_path.exists():
                 return _send_json(self, {'ok': False, 'message': f'auto_reward run dir not found: {run_rel}'}, 404)
-            report = cross_validate(prior_path, run_path)
-            # Persist for later retrieval — saved alongside other irl_priors artifacts.
-            out_dir = ROOT / 'irl_priors'
-            out_dir.mkdir(parents=True, exist_ok=True)
-            out_path = out_dir / f"cross_validate_{time.strftime('%Y%m%d_%H%M%S')}.json"
-            out_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
-            return _send_json(self, {'ok': True, 'report': report, 'path': str(out_path.relative_to(ROOT))})
+            report = cross_validate(prior_for_cv, run_path)
+            ref = save_irl_artifact(IRL_KIND_CROSS_VALIDATE, report,
+                                     label=f"cross_validate:{prior_rel}_vs_{run_path.name}")
+            return _send_json(self, {'ok': True, 'report': report, 'path': ref})
         except Exception as e:
             return _send_json(self, {'ok': False, 'message': str(e)}, 500)
 
@@ -1190,28 +1194,20 @@ class Handler(SimpleHTTPRequestHandler):
             return _send_json(self, {'ok': False, 'message': str(e)}, 500)
 
     def _handle_game_irl_list(self, parsed):
-        """List irl_prior_*.json under irl_priors/ for the cross-validation
-        panel's prior dropdown."""
+        """List IRL prior artifacts (storage-routed: Postgres or file)."""
         try:
-            priors_dir = ROOT / 'irl_priors'
-            if not priors_dir.exists():
-                return _send_json(self, {'ok': True, 'priors': []})
-            out = []
-            for f in sorted(priors_dir.glob('irl_prior_*.json'), reverse=True):
-                out.append({
-                    'path': str(f.relative_to(ROOT)),
-                    'name': f.name,
-                    'mtime': f.stat().st_mtime,
-                })
-            return _send_json(self, {'ok': True, 'priors': out})
+            from python_mappo.storage import list_irl_artifacts, IRL_KIND_PRIOR
+            priors = list_irl_artifacts(kind=IRL_KIND_PRIOR)
+            return _send_json(self, {'ok': True, 'priors': priors})
         except Exception as e:
             return _send_json(self, {'ok': False, 'message': str(e)}, 500)
 
     def _handle_game_irl_ab_report(self, parsed):
-        """Return either the latest ab_report_*.json or a freshly computed
-        comparison between two auto_reward_runs subdirs (?baseline=...&with_prior=...)."""
+        """Return either the latest ab_report or a freshly computed comparison
+        between two auto_reward_runs subdirs (?baseline=...&with_prior=...)."""
         try:
             from python_mappo.compare_irl_runs import compare
+            from python_mappo.storage import latest_irl_artifact, save_irl_artifact, IRL_KIND_AB_REPORT
             qs = urllib.parse.parse_qs(parsed.query)
             baseline_q = qs.get('baseline', [None])[0]
             with_prior_q = qs.get('with_prior', [None])[0]
@@ -1227,16 +1223,13 @@ class Handler(SimpleHTTPRequestHandler):
                 except ValueError:
                     return _send_json(self, {'ok': False, 'message': 'paths must be under python_mappo/auto_reward_runs/'}, 400)
                 report = compare(base_path, wp_path)
-                return _send_json(self, {'ok': True, 'report': report, 'on_the_fly': True})
-            priors_dir = ROOT / 'irl_priors'
-            if not priors_dir.exists():
+                ref = save_irl_artifact(IRL_KIND_AB_REPORT, report,
+                                         label=f"ab_report:{base_path.name}_vs_{wp_path.name}")
+                return _send_json(self, {'ok': True, 'report': report, 'path': ref, 'on_the_fly': True})
+            entry = latest_irl_artifact(IRL_KIND_AB_REPORT)
+            if entry is None:
                 return _send_json(self, {'ok': True, 'report': None})
-            files = sorted(priors_dir.glob('ab_report_*.json'))
-            if not files:
-                return _send_json(self, {'ok': True, 'report': None})
-            latest = files[-1]
-            doc = json.loads(latest.read_text(encoding='utf-8'))
-            return _send_json(self, {'ok': True, 'report': doc, 'path': str(latest.relative_to(ROOT))})
+            return _send_json(self, {'ok': True, 'report': entry['doc'], 'path': entry['summary']['path']})
         except Exception as e:
             return _send_json(self, {'ok': False, 'message': str(e)}, 500)
 
@@ -1342,15 +1335,14 @@ class Handler(SimpleHTTPRequestHandler):
             )
             if not result.get('ok'):
                 return _send_json(self, result, 400)
-            # Persist this run.
-            out_dir = ROOT / 'irl_priors'
-            out_dir.mkdir(parents=True, exist_ok=True)
-            out_path = out_dir / f"irl_prior_{time.strftime('%Y%m%d_%H%M%S')}.json"
-            out_path.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding='utf-8')
+            # Persist via storage abstraction (Postgres when DATABASE_URL set, else file).
+            from python_mappo.storage import save_irl_artifact, IRL_KIND_PRIOR
+            ref = save_irl_artifact(IRL_KIND_PRIOR, result,
+                                     label=f"prior:{labeler}:{tier or 'all'}")
             return _send_json(self, {
                 'ok': True,
                 'prior': result,
-                'path': str(out_path.relative_to(ROOT)),
+                'path': ref,
             })
         except Exception as e:
             return _send_json(self, {'ok': False, 'message': str(e)}, 500)

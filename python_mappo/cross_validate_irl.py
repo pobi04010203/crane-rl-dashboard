@@ -52,13 +52,18 @@ except ImportError:
 # Loaders
 
 def _load_irl_weights(path: Path) -> Dict[str, float]:
-    """Pull the 5-dim weights dict out of an irl_prior JSON."""
+    """Pull the 5-dim weights dict out of an irl_prior JSON file."""
     doc = json.loads(path.read_text(encoding="utf-8"))
+    return _load_irl_weights_from_doc(doc, source=str(path))
+
+
+def _load_irl_weights_from_doc(doc: Dict, source: str = "doc") -> Dict[str, float]:
+    """Pull the 5-dim weights dict from an in-memory IRL prior doc (e.g. one
+    just fetched from the Postgres storage). Same validation as the
+    file-based loader."""
     w = doc.get("weights") if isinstance(doc, dict) else None
     if not isinstance(w, dict):
-        raise SystemExit(f"--irl-prior file does not contain top-level 'weights' dict: {path}")
-    # Only keep recognized scorer category names so a typo doesn't silently
-    # drop weight mass.
+        raise SystemExit(f"IRL prior does not contain top-level 'weights' dict: {source}")
     return {k: float(v) for k, v in w.items() if k in DEFAULT_WEIGHTS}
 
 
@@ -216,8 +221,16 @@ def _aggregate_human_scores_per_scenario(irl_weights: Dict[str, float]) -> Dict[
 # ---------------------------------------------------------------------------
 # Main report builder
 
-def cross_validate(irl_prior_path: Path, auto_reward_run_dir: Path) -> Dict:
-    irl_w = _load_irl_weights(irl_prior_path)
+def cross_validate(irl_prior_source, auto_reward_run_dir: Path) -> Dict:
+    """`irl_prior_source` may be a Path to a JSON file or an in-memory dict
+    (the latter is what `/api/game/irl/cross-validate` passes after pulling
+    the doc from storage)."""
+    if isinstance(irl_prior_source, dict):
+        irl_w = _load_irl_weights_from_doc(irl_prior_source, source="storage")
+        prior_label = "storage"
+    else:
+        irl_w = _load_irl_weights(Path(irl_prior_source))
+        prior_label = str(irl_prior_source)
     trials = _load_trials(auto_reward_run_dir)
     trials_with_result = [t for t in trials if t["result"] is not None]
     rescored: List[Dict] = []
@@ -247,7 +260,7 @@ def cross_validate(irl_prior_path: Path, auto_reward_run_dir: Path) -> Dict:
     return {
         "ok": True,
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
-        "irl_prior_path": str(irl_prior_path),
+        "irl_prior_path": prior_label,
         "auto_reward_run_dir": str(auto_reward_run_dir),
         "irl_weights": irl_w,
         "default_weights": dict(DEFAULT_WEIGHTS),
@@ -282,11 +295,17 @@ def main():
     report = cross_validate(Path(args.irl_prior), Path(args.auto_reward_run))
     if args.out:
         out_path = Path(args.out)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+        ref = str(out_path)
     else:
-        out_path = ROOT / "irl_priors" / f"cross_validate_{time.strftime('%Y%m%d_%H%M%S')}.json"
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"wrote {out_path}")
+        try:
+            from .storage import save_irl_artifact, IRL_KIND_CROSS_VALIDATE
+        except ImportError:
+            from storage import save_irl_artifact, IRL_KIND_CROSS_VALIDATE
+        ref = save_irl_artifact(IRL_KIND_CROSS_VALIDATE, report,
+                                 label=f"cli:{Path(args.auto_reward_run).name}")
+    print(f"wrote {ref}")
     print(f"n_trials rescored: {report['n_trials']}")
     print(f"best by DEFAULT weights:  trial #{report['best_default']}")
     print(f"best by IRL weights:      trial #{report['best_irl']}")

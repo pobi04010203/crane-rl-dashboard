@@ -565,12 +565,20 @@ def main():
         sys.exit(2)
 
     if args.out:
+        # Explicit --out path forces file write (useful for one-off CLI).
         out_path = Path(args.out)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+        ref = str(out_path)
     else:
-        out_path = ROOT / "irl_priors" / f"irl_prior_{time.strftime('%Y%m%d_%H%M%S')}.json"
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"wrote {out_path}")
+        # Default: route through storage so DB-backed deployments persist.
+        try:
+            from .storage import save_irl_artifact, IRL_KIND_PRIOR
+        except ImportError:
+            from storage import save_irl_artifact, IRL_KIND_PRIOR
+        ref = save_irl_artifact(IRL_KIND_PRIOR, result,
+                                 label=f"cli:{args.labeler}:{args.tier or 'all'}")
+    print(f"wrote {ref}")
     print(f"weights (sum to 100): "
           + ", ".join(f"{k}={result['weights'][k]:.2f}" for k in FEATURE_NAMES))
     print(f"n_pairs={result['n_pairs']}, n_human={result['n_human']}, n_baseline={result['n_baseline']}")
