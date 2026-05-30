@@ -34,4 +34,23 @@ services:
       # Disable Python's stdout buffering so Render's log stream is live.
       - key: PYTHONUNBUFFERED
         value: "1"
+      # Persistent storage for plays + preferences. Without this the free
+      # tier's ephemeral filesystem wipes data on every redeploy and on
+      # cold-start after idle sleep. Recommended providers:
+      #
+      #   1. Supabase (https://supabase.com)  — 500 MB free, no expiration
+      #   2. Neon     (https://neon.tech)     — 3 GB free, auto-pause/resume
+      #
+      # Steps:
+      #   - Create a new Postgres project on either provider.
+      #   - Copy the connection string (looks like
+      #     postgresql://USER:PASS@HOST:PORT/DB).
+      #   - In the Render dashboard for this service, go to Environment and
+      #     set DATABASE_URL to that string. Redeploy.
+      #
+      # The storage layer creates `plays` and `preferences` tables on first
+      # write, so no manual schema setup is required. Until DATABASE_URL is
+      # set the service still works but data lives on the ephemeral disk.
+      - key: DATABASE_URL
+        sync: false
     autoDeploy: true

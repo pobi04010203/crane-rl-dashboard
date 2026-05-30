@@ -5,3 +5,9 @@
 # omitted to fit comfortably inside the 512 MB RAM cap.
 pyyaml>=6.0
 numpy>=1.24
+# Postgres adapter — required only when DATABASE_URL is set (Render free
+# tier has no persistent disk, so plays + preferences need to live in an
+# external Postgres like Supabase / Neon). The storage module imports
+# psycopg lazily so local dev without DATABASE_URL keeps working even if
+# psycopg isn't actually present in the venv.
+psycopg[binary]>=3.1

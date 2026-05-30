@@ -1309,10 +1309,10 @@ class Handler(SimpleHTTPRequestHandler):
                 return _send_json(self, {'ok': False, 'message': "chosen must be 'human', 'ai', or 'tie'"}, 400)
             if not scenario_id or not human_play_path or not ai_baseline:
                 return _send_json(self, {'ok': False, 'message': 'scenario_id, human_play_path, ai_baseline required'}, 400)
-            path = save_preference(scenario_id, human_play_path, ai_baseline,
+            ref = save_preference(scenario_id, human_play_path, ai_baseline,
                                     chosen=chosen, reason=reason,
                                     nickname=nickname, tier=tier, role=role)
-            return _send_json(self, {'ok': True, 'path': str(path.relative_to(ROOT))})
+            return _send_json(self, {'ok': True, 'path': ref})
         except ValueError as e:
             return _send_json(self, {'ok': False, 'message': str(e)}, 400)
         except Exception as e:

@@ -58,9 +58,27 @@ npm run serve
 - 추가로 본인 토큰을 발급해 관리자 전용 엔드포인트만 본인이 사용하려면 `CRANE_DASHBOARD_TOKEN=<random_secret>` 설정. 그러면 비-게임 엔드포인트는 `X-Crane-Token: <random_secret>` 헤더 있어야 통과.
 
 ### 무료 tier 제약
-- **디스크가 ephemeral**: `human_plays/`, `human_preferences/`, `irl_priors/` 는 매 deploy/cold-start 시 사라집니다. 실제 데이터 수집은 Starter 플랜 ($7/월) + persistent disk 추가가 필요 (`render.yaml` 의 `disk:` 블록 활성화). 또는 SQLite 전환 + Litestream으로 S3·R2 sync.
 - **15분 idle 후 sleep**: 첫 요청 시 ~30초 깨어나는 동안 대기.
 - **750 web hours/month**: 단일 서비스라면 365×24=8760이 안 되므로 한 달 내내 켜진 상태로 두려면 시간이 모자람. idle sleep으로 시간 절약됨.
+- **디스크가 ephemeral**: Render 무료 tier는 persistent disk를 지원하지 않음 → 외부 무료 Postgres에 데이터 저장 (아래 참고).
+
+### 영구 저장 — 외부 무료 Postgres 연결 (필수)
+plays / preferences가 redeploy·sleep 후에도 살아남도록 외부 DB로 연결. `python_mappo/storage.py`가 `DATABASE_URL` 환경변수 유무로 자동 스위치하므로 코드 변경 없음.
+
+추천 무료 제공자:
+| 제공자 | 무료 한도 | 특이사항 |
+|---|---|---|
+| **Supabase** (https://supabase.com) | 500 MB, 무기한 | 1주 미사용 시 프로젝트 일시 pause (재방문 시 즉시 resume) |
+| **Neon** (https://neon.tech) | 3 GB, 무기한 | 5분 미사용 시 compute auto-pause (요청 시 resume) |
+
+설정 단계:
+1. 위 둘 중 한 곳에서 가입 후 새 Postgres 프로젝트 생성
+2. 프로젝트 대시보드 → Connection String → `Connection pooling` (Supabase) 또는 `Pooled connection` (Neon) 선택 → URL 복사
+   - 형식: `postgresql://USER:PASS@HOST:PORT/DB?sslmode=require`
+3. Render 서비스의 **Environment** 탭 → **Add Environment Variable** → key `DATABASE_URL`, value 위 URL → **Save Changes** (자동 재배포)
+4. 첫 plays 제출 시 `plays`/`preferences` 테이블 자동 생성 (스키마 마이그레이션 불필요)
+
+DB 연결 안 됐을 때의 동작: `DATABASE_URL` 미설정 또는 빈 문자열이면 기존 파일 저장 방식으로 동작 (로컬 개발과 동일). Render 무료 tier에서 미설정 시 휘발 데이터로 동작.
 
 ### 의존성 최소화
 Render 배포용 `requirements.txt` 는 `pyyaml + numpy` 만. PyTorch는 의도적으로 제외 (700MB+ → 무료 tier 메모리 초과). 즉 외부 배포본에서는 AI 모델 로딩/추론 (`/api/plan/run` 의 mappo policy, auto_reward 학습) 이 동작하지 않습니다 — 본 배포본의 목적은 *게임 데이터 수집 + IRL 분석*에 한정.

@@ -22,10 +22,12 @@ try:
     from .env import CraneSchedulingEnv
     from .scorer import score_schedule, DEFAULT_WEIGHTS
     from .scenarios import get_scenario
+    from . import storage as _storage
 except ImportError:
     from env import CraneSchedulingEnv
     from scorer import score_schedule, DEFAULT_WEIGHTS
     from scenarios import get_scenario
+    import storage as _storage
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -493,9 +495,12 @@ class PlaySession:
                 "grade": score["grade"],
             },
         }
-        path = _save_play(self.tier, self.scenario_id, self.nickname, play_doc)
+        # Route persistence through the storage abstraction (Postgres when
+        # DATABASE_URL is configured, else file). The returned `ref` is the
+        # opaque path that load_play/list_plays will surface.
+        ref = _storage.save_play(play_doc)
         self.submitted = True
-        return play_doc, str(path.relative_to(ROOT))
+        return play_doc, ref
 
 
 # ----------------------------------------------------------------------
@@ -506,6 +511,9 @@ def _iso_ts(t: float) -> str:
 
 
 def _save_play(tier: str, scenario_id: str, nickname: str, doc: Dict) -> Path:
+    """Legacy file-only writer retained for direct CLI usage. The session
+    flow goes through storage.save_play (which routes Postgres/file based on
+    DATABASE_URL); this helper just calls into the file branch."""
     safe_tier = re.sub(r"[^A-Za-z0-9_-]", "", tier or "unknown") or "unknown"
     safe_scen = re.sub(r"[^A-Za-z0-9_-]", "", scenario_id or "unknown") or "unknown"
     safe_nick = _safe_nick(nickname)
@@ -513,7 +521,6 @@ def _save_play(tier: str, scenario_id: str, nickname: str, doc: Dict) -> Path:
     dirpath.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime())
     path = dirpath / f"{stamp}_{safe_nick}.json"
-    # If a play with the same timestamp/nick exists, append a numeric suffix.
     if path.exists():
         i = 1
         while True:
@@ -527,119 +534,20 @@ def _save_play(tier: str, scenario_id: str, nickname: str, doc: Dict) -> Path:
 
 
 def list_plays(scenario_id: Optional[str] = None, tier: Optional[str] = None) -> List[Dict]:
-    """Walk human_plays/ and return play summaries (meta + score). Used by
-    leaderboard (Phase 2) and IRL loader (Phase 3)."""
-    out = []
-    if not PLAYS_DIR.exists():
-        return out
-    for scen_dir in sorted(PLAYS_DIR.iterdir()):
-        if not scen_dir.is_dir():
-            continue
-        if scenario_id and scen_dir.name != scenario_id:
-            continue
-        for tier_dir in sorted(scen_dir.iterdir()):
-            if not tier_dir.is_dir():
-                continue
-            if tier and tier_dir.name != tier:
-                continue
-            for f in sorted(tier_dir.glob("*.json")):
-                try:
-                    doc = json.loads(f.read_text(encoding="utf-8"))
-                except Exception:
-                    continue
-                meta = doc.get("meta") or {}
-                score = doc.get("scorer_snapshot") or {}
-                outcome = doc.get("outcome") or {}
-                out.append({
-                    "path": str(f.relative_to(ROOT)),
-                    "scenario_id": meta.get("scenario_id"),
-                    "tier": meta.get("tier"),
-                    "nickname": meta.get("nickname"),
-                    "submitted_at": meta.get("submitted_at"),
-                    "play_seconds": meta.get("play_seconds"),
-                    "undo_count": meta.get("undo_count"),
-                    "makespan": outcome.get("makespan"),
-                    "done": outcome.get("done"),
-                    "total": outcome.get("total"),
-                    "totalScore": score.get("totalScore"),
-                    "grade": score.get("grade"),
-                })
-    return out
+    """Plays listing — delegates to storage so Postgres and file modes share
+    the same caller contract."""
+    return _storage.list_plays(scenario_id=scenario_id, tier=tier)
 
 
 def summary_by_scenario(tier: Optional[str] = None) -> List[Dict]:
-    """Aggregate stats per scenario for the leaderboard view.
-
-    For each scenario that has at least one play, returns:
-      n_plays, score min / avg / median / max, grade distribution,
-      avg makespan, completion rate, latest 5 entries.
-
-    Filters by tier when given. Plays are bucketed by scenario_id +
-    tier folder, so the returned tier matches the disk layout.
-    """
-    if not PLAYS_DIR.exists():
-        return []
-    buckets: Dict[tuple, List[Dict]] = {}
-    for scen_dir in sorted(PLAYS_DIR.iterdir()):
-        if not scen_dir.is_dir():
-            continue
-        for tier_dir in sorted(scen_dir.iterdir()):
-            if not tier_dir.is_dir():
-                continue
-            if tier and tier_dir.name != tier:
-                continue
-            key = (scen_dir.name, tier_dir.name)
-            for f in sorted(tier_dir.glob("*.json")):
-                try:
-                    doc = json.loads(f.read_text(encoding="utf-8"))
-                except Exception:
-                    continue
-                meta = doc.get("meta") or {}
-                snap = doc.get("scorer_snapshot") or {}
-                outcome = doc.get("outcome") or {}
-                buckets.setdefault(key, []).append({
-                    "path": str(f.relative_to(ROOT)),
-                    "nickname": meta.get("nickname"),
-                    "submitted_at": meta.get("submitted_at"),
-                    "play_seconds": meta.get("play_seconds"),
-                    "undo_count": meta.get("undo_count"),
-                    "totalScore": snap.get("totalScore"),
-                    "grade": snap.get("grade"),
-                    "makespan": outcome.get("makespan"),
-                    "done": outcome.get("done"),
-                    "total": outcome.get("total"),
-                })
-    out = []
-    for (scen, tr), plays in buckets.items():
-        scores = [p["totalScore"] for p in plays if isinstance(p["totalScore"], (int, float))]
-        scores.sort()
-        makespans = [p["makespan"] for p in plays if isinstance(p["makespan"], (int, float))]
-        completion = sum(1 for p in plays if p["done"] == p["total"]) / max(1, len(plays))
-        grade_dist: Dict[str, int] = {}
-        for p in plays:
-            g = p.get("grade") or "?"
-            grade_dist[g] = grade_dist.get(g, 0) + 1
-        out.append({
-            "scenario_id": scen,
-            "tier": tr,
-            "n_plays": len(plays),
-            "completion_rate": round(completion, 3),
-            "score_min": round(min(scores), 2) if scores else None,
-            "score_max": round(max(scores), 2) if scores else None,
-            "score_avg": round(sum(scores) / len(scores), 2) if scores else None,
-            "score_median": round(scores[len(scores) // 2], 2) if scores else None,
-            "makespan_avg": round(sum(makespans) / len(makespans), 2) if makespans else None,
-            "grade_dist": grade_dist,
-            "recent": sorted(plays, key=lambda p: p.get("submitted_at") or "", reverse=True)[:5],
-            "score_histogram": _histogram(scores, bins=10, lo=0, hi=100),
-        })
-    out.sort(key=lambda s: (s["scenario_id"], s["tier"]))
-    return out
+    """Leaderboard view — delegates to storage so Postgres + file modes share
+    the aggregation logic."""
+    return _storage.summary_by_scenario(tier=tier)
 
 
 def _histogram(values, bins: int = 10, lo: float = 0, hi: float = 100) -> List[int]:
-    """Simple integer histogram of `values` over [lo, hi) with `bins` equal
-    bins. Values outside the range are clamped into the nearest bin."""
+    """Legacy histogram helper retained for direct importers (the storage
+    module has its own private copy used by summary_by_scenario)."""
     if not values:
         return [0] * bins
     out = [0] * bins
@@ -653,38 +561,20 @@ def _histogram(values, bins: int = 10, lo: float = 0, hi: float = 100) -> List[i
 
 def save_preference(scenario_id: str, human_play_path: str, ai_baseline: Dict,
                      chosen: str, reason: str = "", nickname: str = "anon",
-                     tier: str = "unknown", role: str = "") -> Path:
-    """Persist an explicit A/B preference label (Phase 5).
+                     tier: str = "unknown", role: str = "") -> str:
+    """Persist an explicit A/B preference label (Phase 5). Returns an opaque
+    reference (DB id or relative file path).
 
     `chosen` is one of 'human' / 'ai' / 'tie'. 'tie' is recorded but excluded
     from the IRL pair generation (no information).
-
-    `ai_baseline` should include the policy name and outcome (events / makespan
-    / raw counters) so the IRL loader can reconstruct φ without re-running
-    the AI rollout.
     """
     if chosen not in ("human", "ai", "tie"):
         raise ValueError(f"chosen must be 'human', 'ai', or 'tie' (got {chosen})")
-    safe_tier = re.sub(r"[^A-Za-z0-9_-]", "", tier or "unknown") or "unknown"
-    safe_scen = re.sub(r"[^A-Za-z0-9_-]", "", scenario_id or "unknown") or "unknown"
-    safe_nick = _safe_nick(nickname)
-    dirpath = PREFERENCES_DIR / safe_scen / safe_tier
-    dirpath.mkdir(parents=True, exist_ok=True)
-    stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime())
-    path = dirpath / f"{stamp}_{safe_nick}.json"
-    if path.exists():
-        i = 1
-        while True:
-            cand = dirpath / f"{stamp}_{safe_nick}_{i}.json"
-            if not cand.exists():
-                path = cand
-                break
-            i += 1
     doc = {
         "meta": {
             "tier": tier,
             "scenario_id": scenario_id,
-            "nickname": safe_nick,
+            "nickname": _safe_nick(nickname),
             "role": role,
             "ts": _iso_ts(time.time()),
         },
@@ -693,56 +583,22 @@ def save_preference(scenario_id: str, human_play_path: str, ai_baseline: Dict,
         "chosen": chosen,
         "reason": str(reason or "")[:240],
     }
-    path.write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
-    return path
+    return _storage.save_preference(doc)
 
 
 def list_preferences(scenario_id: Optional[str] = None, tier: Optional[str] = None) -> List[Dict]:
-    """Enumerate stored preference labels (Phase 5)."""
-    out = []
-    if not PREFERENCES_DIR.exists():
-        return out
-    for scen_dir in sorted(PREFERENCES_DIR.iterdir()):
-        if not scen_dir.is_dir():
-            continue
-        if scenario_id and scen_dir.name != scenario_id:
-            continue
-        for tier_dir in sorted(scen_dir.iterdir()):
-            if not tier_dir.is_dir():
-                continue
-            if tier and tier_dir.name != tier:
-                continue
-            for f in sorted(tier_dir.glob("*.json")):
-                try:
-                    doc = json.loads(f.read_text(encoding="utf-8"))
-                except Exception:
-                    continue
-                out.append({
-                    "path": str(f.relative_to(ROOT)),
-                    "scenario_id": (doc.get("meta") or {}).get("scenario_id"),
-                    "tier": (doc.get("meta") or {}).get("tier"),
-                    "nickname": (doc.get("meta") or {}).get("nickname"),
-                    "chosen": doc.get("chosen"),
-                    "reason": doc.get("reason"),
-                    "ts": (doc.get("meta") or {}).get("ts"),
-                })
-    return out
+    return _storage.list_preferences(scenario_id=scenario_id, tier=tier)
 
 
 def load_play(rel_path: str) -> Optional[Dict]:
-    """Load a single play doc by its relative-to-ROOT path. Returns None if
-    the path is outside human_plays/ or missing."""
-    target = (ROOT / rel_path).resolve()
-    try:
-        target.relative_to(PLAYS_DIR.resolve())
-    except ValueError:
-        return None
-    if not target.exists():
-        return None
-    try:
-        return json.loads(target.read_text(encoding="utf-8"))
-    except Exception:
-        return None
+    """Load a single play doc by its opaque reference (DB id-prefix or file
+    path relative to ROOT). Returns None if missing or unreachable."""
+    return _storage.load_play(rel_path)
+
+
+def load_preference(rel_path: str) -> Optional[Dict]:
+    """Load a single preference doc by its opaque reference."""
+    return _storage.load_preference(rel_path)
 
 
 # ----------------------------------------------------------------------

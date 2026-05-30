@@ -57,12 +57,12 @@ try:
     from .env import CraneSchedulingEnv
     from .scorer import score_schedule, DEFAULT_WEIGHTS
     from .scenarios import get_scenario, SCENARIOS
-    from .human_play import PLAYS_DIR, PREFERENCES_DIR, ROOT, load_play
+    from .human_play import PLAYS_DIR, PREFERENCES_DIR, ROOT, load_play, list_plays, list_preferences
 except ImportError:
     from env import CraneSchedulingEnv
     from scorer import score_schedule, DEFAULT_WEIGHTS
     from scenarios import get_scenario, SCENARIOS
-    from human_play import PLAYS_DIR, PREFERENCES_DIR, ROOT, load_play
+    from human_play import PLAYS_DIR, PREFERENCES_DIR, ROOT, load_play, list_plays, list_preferences
 
 
 # Feature names — must align with the 5 scorer categories so the recovered
@@ -134,38 +134,32 @@ def _params_from_scenario(scenario_id: str, fallback_doc: Optional[Dict] = None)
 # Trajectory sources
 
 def load_human_trajectories(plays_dir: Path, tier: Optional[str] = None) -> List[Dict]:
-    """Return [{scenario_id, source='human', phi, total_score, doc}, ...]
-    for all submitted human plays under plays_dir. Filters by tier when given."""
+    """Return [{scenario_id, source='human', phi, total_score, outcome,
+    path, tier}, ...] for all submitted plays. Goes through human_play's
+    storage abstraction so Postgres-backed deployments pick up DB rows in
+    addition to any on-disk files."""
     out = []
-    if not plays_dir.exists():
-        return out
-    for scen_dir in sorted(plays_dir.iterdir()):
-        if not scen_dir.is_dir():
+    # plays_dir is kept in the signature for backward compat but list_plays
+    # ignores it — the storage layer knows where plays live (DB or files).
+    for summary in list_plays(tier=tier):
+        ref = summary.get("path")
+        doc = load_play(ref) if ref else None
+        if not doc:
             continue
-        for tier_dir in sorted(scen_dir.iterdir()):
-            if not tier_dir.is_dir():
-                continue
-            if tier and tier_dir.name != tier:
-                continue
-            for f in sorted(tier_dir.glob("*.json")):
-                try:
-                    doc = json.loads(f.read_text(encoding="utf-8"))
-                except Exception:
-                    continue
-                scen_id = scen_dir.name
-                params = _params_from_scenario(scen_id, fallback_doc=doc)
-                result = _result_from_play_doc(doc)
-                phi = _phi_from_result(result, params=params)
-                snap = doc.get("scorer_snapshot") or {}
-                out.append({
-                    "scenario_id": scen_id,
-                    "source": "human",
-                    "tier": tier_dir.name,
-                    "path": str(f.relative_to(ROOT)),
-                    "phi": phi,
-                    "total_score": float(snap.get("totalScore") or 0.0),
-                    "outcome": result,
-                })
+        scen_id = summary.get("scenario_id") or "unknown"
+        params = _params_from_scenario(scen_id, fallback_doc=doc)
+        result = _result_from_play_doc(doc)
+        phi = _phi_from_result(result, params=params)
+        snap = doc.get("scorer_snapshot") or {}
+        out.append({
+            "scenario_id": scen_id,
+            "source": "human",
+            "tier": summary.get("tier") or "unknown",
+            "path": ref,
+            "phi": phi,
+            "total_score": float(snap.get("totalScore") or 0.0),
+            "outcome": result,
+        })
     return out
 
 
@@ -266,55 +260,52 @@ def load_auto_reward_baselines(auto_reward_root: Path) -> List[Dict]:
 
 
 def load_explicit_preferences(prefs_dir: Path) -> List[Dict]:
-    """Load Phase 5 explicit preference labels. Each label is a (human_play,
-    ai_baseline, chosen) triple. Returns design rows directly:
-      [{phi_winner, phi_loser, source, scenario_id, ...}, ...]
-    Ties are skipped.
-    """
+    """Load Phase 5 explicit preference labels through the storage layer.
+    `prefs_dir` is kept for signature compat; the storage layer ignores it."""
+    try:
+        from .human_play import load_preference  # type: ignore
+    except ImportError:
+        try:
+            from . import storage as _storage_mod
+            load_preference = _storage_mod.load_preference  # type: ignore
+        except ImportError:
+            import storage as _storage_mod  # type: ignore
+            load_preference = _storage_mod.load_preference  # type: ignore
     out = []
-    if not prefs_dir.exists():
-        return out
-    for scen_dir in sorted(prefs_dir.iterdir()):
-        if not scen_dir.is_dir():
+    for summary in list_preferences():
+        ref = summary.get("path")
+        if not ref:
             continue
-        for tier_dir in sorted(scen_dir.iterdir()):
-            if not tier_dir.is_dir():
-                continue
-            for f in sorted(tier_dir.glob("*.json")):
-                try:
-                    pref = json.loads(f.read_text(encoding="utf-8"))
-                except Exception:
-                    continue
-                chosen = pref.get("chosen")
-                if chosen not in ("human", "ai"):
-                    continue
-                human_path = pref.get("human_play_path")
-                ai_baseline = pref.get("ai_baseline") or {}
-                if not human_path or not ai_baseline:
-                    continue
-                human_doc = load_play(human_path)
-                if not human_doc:
-                    continue
-                scen_id = scen_dir.name
-                params = _params_from_scenario(scen_id, fallback_doc=human_doc)
-                human_phi = _phi_from_result(_result_from_play_doc(human_doc), params=params)
-                ai_outcome = ai_baseline.get("outcome") or ai_baseline
-                # Normalize: ai_baseline can be either a full result dict or
-                # nested {policy, outcome}. The IRL feature extractor expects
-                # env-summary shape.
-                ai_phi = _phi_from_result(ai_outcome, params=params)
-                if chosen == "human":
-                    winner_phi, loser_phi = human_phi, ai_phi
-                else:
-                    winner_phi, loser_phi = ai_phi, human_phi
-                out.append({
-                    "scenario_id": scen_id,
-                    "winner_phi": winner_phi,
-                    "loser_phi": loser_phi,
-                    "chosen": chosen,
-                    "reason": pref.get("reason"),
-                    "path": str(f.relative_to(ROOT)),
-                })
+        pref = load_preference(ref) if callable(load_preference) else None
+        if not pref:
+            continue
+        chosen = pref.get("chosen")
+        if chosen not in ("human", "ai"):
+            continue
+        human_path = pref.get("human_play_path")
+        ai_baseline = pref.get("ai_baseline") or {}
+        if not human_path or not ai_baseline:
+            continue
+        human_doc = load_play(human_path)
+        if not human_doc:
+            continue
+        scen_id = summary.get("scenario_id") or "unknown"
+        params = _params_from_scenario(scen_id, fallback_doc=human_doc)
+        human_phi = _phi_from_result(_result_from_play_doc(human_doc), params=params)
+        ai_outcome = ai_baseline.get("outcome") or ai_baseline
+        ai_phi = _phi_from_result(ai_outcome, params=params)
+        if chosen == "human":
+            winner_phi, loser_phi = human_phi, ai_phi
+        else:
+            winner_phi, loser_phi = ai_phi, human_phi
+        out.append({
+            "scenario_id": scen_id,
+            "winner_phi": winner_phi,
+            "loser_phi": loser_phi,
+            "chosen": chosen,
+            "reason": pref.get("reason"),
+            "path": ref,
+        })
     return out
 
 
