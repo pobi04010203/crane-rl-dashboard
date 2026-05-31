@@ -96,24 +96,42 @@
     .game-cat-bar .cat-track{flex:1;height:10px;border-radius:6px;background:#0b1220;border:1px solid #334155;overflow:hidden}
     .game-cat-bar .cat-fill{height:100%;background:linear-gradient(90deg,#0ea5e9,#22c55e)}
     .game-cat-bar .cat-val{width:80px;text-align:right;font-variant-numeric:tabular-nums;color:#bfdbfe}
+    /* Advanced-mode gating: hide researcher tools by default. Body gets the
+       .show-admin class when the user toggles "고급 설정", revealing all the
+       .admin-only nodes. Default-visible UI focuses on the game play loop. */
+    body:not(.show-admin) .admin-only{display:none !important}
+    body:not(.show-admin) nav.tabs{display:none}
+    body:not(.show-admin) main h2:first-of-type{margin-top:0}
+    .admin-toggle{position:absolute;right:24px;top:28px;display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);cursor:pointer;user-select:none}
+    .admin-toggle input{margin:0;width:auto}
+    body.show-admin .admin-toggle{color:var(--accent)}
+    header{position:relative}
+    .game-intro{background:rgba(11,18,32,.6);border:1px solid var(--line);border-radius:12px;padding:14px 18px;margin-bottom:14px}
+    .game-intro h2{margin:0 0 6px;font-size:20px;color:#bfdbfe}
+    .game-intro p{margin:0;font-size:13px;line-height:1.7}
+    .game-intro p + p{margin-top:6px}
   </style>
 </head>
 <body>
 <header>
-  <h1>PyTorch MAPPO 다중 크레인 양중 스케줄링 대시보드</h1>
-  <p>이 대시보드는 최종 <b>PyTorch MAPPO</b> 모델을 기준으로 학습 관리, 사용자 입력 현장 양중계획 생성, 결과 시각화·비교·replay를 탭으로 분리한 버전입니다.</p>
+  <h1>크레인 양중 스케줄링 게임</h1>
+  <p>시나리오를 풀고 결과를 비교해 보세요. 제출된 데이터는 보상 함수 가중치 추정에 사용됩니다.</p>
+  <label class="admin-toggle" title="연구자용 고급 설정 — RL 학습 관리, 모델 비교, IRL 패널 등을 표시">
+    <input type="checkbox" id="adminToggle" onchange="toggleAdmin(this.checked)">
+    고급 설정
+  </label>
 </header>
 <main>
   <nav class="tabs">
-    <button class="tab-btn active" id="tabBtn-model" onclick="showTab('model')">모델 기준</button>
-    <button class="tab-btn" id="tabBtn-train" onclick="showTab('train')">강화학습 관리</button>
-    <button class="tab-btn" id="tabBtn-autoReward" onclick="showTab('autoReward')">보상 계수 자동 탐색</button>
-    <button class="tab-btn" id="tabBtn-models" onclick="showTab('models'); refreshModelManager()">모델 관리</button>
-    <button class="tab-btn" id="tabBtn-plan" onclick="showTab('plan')">AI 양중계획 생성</button>
-    <button class="tab-btn" id="tabBtn-game" onclick="showTab('game')">사람 풀이 (게임)</button>
-    <button class="tab-btn" id="tabBtn-results" onclick="showTab('results')">결과/Replay</button>
+    <button class="tab-btn admin-only" id="tabBtn-model" onclick="showTab('model')">모델 기준</button>
+    <button class="tab-btn admin-only" id="tabBtn-train" onclick="showTab('train')">강화학습 관리</button>
+    <button class="tab-btn admin-only" id="tabBtn-autoReward" onclick="showTab('autoReward')">보상 계수 자동 탐색</button>
+    <button class="tab-btn admin-only" id="tabBtn-models" onclick="showTab('models'); refreshModelManager()">모델 관리</button>
+    <button class="tab-btn admin-only" id="tabBtn-plan" onclick="showTab('plan')">AI 양중계획 생성</button>
+    <button class="tab-btn active" id="tabBtn-game" onclick="showTab('game')">사람 풀이 (게임)</button>
+    <button class="tab-btn admin-only" id="tabBtn-results" onclick="showTab('results')">결과/Replay</button>
   </nav>
-  <section data-tab="model" class="active">
+  <section data-tab="model" class="admin-only">
     <h2>1. 현재 모델 기준</h2>
     <div class="cards">
       <div class="metric"><span>핵심 엔진</span><b>PyTorch MAPPO</b></div>
@@ -124,7 +142,7 @@
     <p class="note">Hard interference = 실제 양중반경 중첩이며 action mask 대상입니다. Soft interference = 사용자가 설정한 크레인 작업반경 중첩이며 실행 가능하지만 reward shaping penalty 대상입니다. 이 화면에는 브라우저 내부 Q-table, browser-light MAPPO actor/critic, 브라우저 학습 버튼이 없습니다.</p>
   </section>
 
-  <section data-tab="train">
+  <section data-tab="train" class="admin-only">
     <h2>2. 강화학습 관리</h2>
     <p class="note">PyTorch MAPPO 최종 엔진을 대시보드에서 실행·관리하는 영역입니다. 기존 브라우저 Q-learning을 되살리는 것이 아니라, 현재 최종 모델의 Python 학습을 서버 API로 실행합니다.</p>
     <details class="section" open>
@@ -324,7 +342,7 @@
   </section>
 
 
-  <section data-tab="autoReward">
+  <section data-tab="autoReward" class="admin-only">
     <h2>보상 계수 자동 탐색</h2>
     <p class="note">현재 "AI 양중계획 생성" 탭의 크레인·양중물·제한구역 배치를 기준 layout으로 사용해 Optuna가 7개 보상 계수를 탐색합니다. 각 trial은 새 MAPPO 모델을 학습한 뒤 같은 현장 layout으로 스케줄을 만들고 채점합니다.</p>
     <details class="section" open>
@@ -414,7 +432,7 @@
 
 
 
-  <section data-tab="models">
+  <section data-tab="models" class="admin-only">
     <h2>모델 관리</h2>
     <p class="note">지금까지 저장된 모든 <code>.pt</code> 체크포인트와 학습 메타데이터를 한곳에서 확인합니다. 별칭/메모는 같은 폴더에 <code>&lt;파일명&gt;.label.json</code> 사이드카로 저장되며, 원본 모델 파일/학습 결과는 변경하지 않습니다.</p>
     <div class="row" style="margin-top:8px;align-items:center;gap:12px;flex-wrap:wrap">
@@ -445,7 +463,7 @@
 
 
 
-  <section data-tab="plan">
+  <section data-tab="plan" class="admin-only">
     <h2>3. AI 양중계획 생성</h2>
     <p class="note">학습된 PyTorch MAPPO agent를 사용자가 입력한 현장 배치에 적용합니다. 캔버스에서 크레인 최초 위치와 양중물 위치를 직접 드래그해 수정할 수 있습니다.</p>
     <details class="section" open>
@@ -523,8 +541,12 @@
     </details>
   </section>
 
-  <section data-tab="game">
-    <h2>사람 풀이 (게임 모드)</h2>
+  <section data-tab="game" class="active">
+    <div class="game-intro">
+      <h2>🏗️ 크레인 양중 스케줄링 퍼즐</h2>
+      <p><b>어떻게 푸나?</b> 시나리오를 선택하고, 각 step마다 어떤 크레인이 어떤 양중을 할지 정해 "다음 step 진행"을 누르면 됩니다. 모든 양중을 마치면 "제출"로 결과를 저장합니다.</p>
+      <p><b>왜 푸나?</b> 사람들이 푸는 패턴을 모아 AI 학습용 보상 함수의 가중치를 자동 추정합니다. 한 판 ~1분, 친구에게 공유해도 좋습니다.</p>
+    </div>
     <p class="note">시나리오를 직접 풀어 데이터를 남기고, 그 데이터로 보상 계수를 역추정(Bradley-Terry IRL)합니다. 플레이 도중에는 카테고리별 <b>원시 카운트</b>만 보이고, 가중합 점수와 등급은 제출 후에만 표시됩니다. 자세한 설계는 GAMIFICATION_BT_IRL_DESIGN.md.</p>
 
     <details class="section" open>
@@ -548,8 +570,8 @@
       </div>
     </details>
 
-    <details class="section">
-      <summary>Bradley-Terry IRL <span class="hint">제출된 plays로 보상 카테고리 가중치 역추정</span></summary>
+    <details class="section admin-only">
+      <summary>Bradley-Terry IRL <span class="hint">제출된 plays로 보상 카테고리 가중치 역추정 (연구자용)</span></summary>
       <p class="note" style="margin:6px 0">전문가 plays + 휴리스틱 baseline을 비교 페어로 사용해 5개 카테고리 가중치를 추정합니다. 결과는 <code>irl_priors/irl_prior_*.json</code>에 저장되어 Phase 4의 auto_reward_opt 사전분포로 사용됩니다.</p>
       <div class="grid" style="margin-top:8px">
         <label>tier 필터
@@ -577,8 +599,8 @@
       <div id="irlResult" style="margin-top:12px"></div>
     </details>
 
-    <details class="section">
-      <summary>상호 검증 <span class="hint">게임 IRL 가중치 vs auto_reward 결과 — 동의/불일치 분석</span></summary>
+    <details class="section admin-only">
+      <summary>상호 검증 <span class="hint">게임 IRL 가중치 vs auto_reward 결과 — 동의/불일치 분석 (연구자용)</span></summary>
       <p class="note" style="margin:6px 0">게임 IRL은 <b>5차원 평가 가중치</b>를, auto_reward는 <b>7차원 학습 보상 계수</b>를 만들어 서로 다른 공간에 있습니다. 통합 없이, 게임 IRL 가중치로 auto_reward 결과를 다시 채점해 두 트랙이 같은 trial을 "최선"이라 보는지 확인합니다.</p>
       <div class="grid" style="margin-top:8px">
         <label>IRL prior 파일
@@ -683,7 +705,7 @@
     </div>
   </section>
 
-  <section data-tab="results">
+  <section data-tab="results" class="admin-only">
     <h2>4. PyTorch MAPPO 결과 불러오기</h2>
     <div class="grid">
       <label>기본 결과 JSON 경로<input id="resultPath" value="python_mappo/baselines/restricted_detour_mappo_150ep_valaware_baseline/dashboard_baseline_result.json"></label>
@@ -700,7 +722,7 @@
     <p id="loadStatus" class="note">아직 결과가 로드되지 않았습니다.</p>
   </section>
 
-  <section data-tab="results">
+  <section data-tab="results" class="admin-only">
     <h2>5. 요약 지표</h2>
     <div class="cards">
       <div class="metric"><span>완료율</span><b id="mComplete">-</b></div>
@@ -711,7 +733,7 @@
     </div>
   </section>
 
-  <section data-tab="results">
+  <section data-tab="results" class="admin-only">
     <h2>5b. 스케줄 채점 <span class="hint">규칙 기반 평가기</span></h2>
     <p class="note">현재 표시 중인 스케줄(<b>currentPolicyResult</b>)을 별도의 규칙 기반 평가기로 채점합니다. 완료율 · makespan 효율 · soft 간섭 · 양중 개수 균형 · 작업 시간 균형의 5개 항목에 가중치를 곱해 0~100점을 산출합니다. (Hard 간섭과 제한구역 진입은 후보 생성 단계에서 구조적으로 차단되어 채점에서 제외. 이동량은 "어쩔 수 없는 이동"을 반영하는 산식이 정해지면 재도입 예정) 가중치는 <code>python_mappo/scorer.py</code>의 <code>DEFAULT_WEIGHTS</code>에서 조정할 수 있습니다.</p>
     <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap">
@@ -731,7 +753,7 @@
     </div>
   </section>
 
-  <section data-tab="results">
+  <section data-tab="results" class="admin-only">
     <h2>6. Baseline 비교</h2>
     <table>
       <thead><tr><th>Policy</th><th>완료율</th><th>Makespan</th><th>Soft</th><th>HardExecuted</th><th>HardMask</th><th>RestrictedMask</th><th>Travel</th><th>Setup</th><th>Teardown</th><th>Move</th></tr></thead>
@@ -739,7 +761,7 @@
     </table>
   </section>
 
-  <section data-tab="results">
+  <section data-tab="results" class="admin-only">
     <h2>7. Representative Replay</h2>
     <div class="row">
       <button class="secondary" onclick="resetReplay()">처음으로</button>
@@ -758,13 +780,13 @@
     <p class="note">점선 원/타원 = Soft 작업반경(craneRadius), 실선 원 = Hard 판단용 실제 양중반경(actualLiftRadius), 중심 = 크레인 setup point.</p>
   </section>
 
-  <section data-tab="results">
+  <section data-tab="results" class="admin-only">
     <h2>8. 양중 간트 차트</h2>
     <p class="note">행 = 크레인, X축 = 시간(분). 막대 한 칸 = 한 lift 작업. 보라 = teardown(해체), 회색 = travel(이동), 주황 = setup(설치), 크레인 고유색 = hoist(양중). 청록 점선 = 현재 replay 시각. 막대 위쪽 <b style="color:#ef4444">빨간 점</b> = soft 간섭에 연루된 양중(페어 양쪽 크레인 모두 표시). 헤더: "Soft 간섭 N건"은 페어 수(보상 계산값), "양중물 M개"는 연루된 distinct 양중 수, "크레인 K대"는 연루된 distinct 크레인 수.</p>
     <div class="canvas-wrap"><canvas id="ganttCanvas" width="1100" height="420"></canvas></div>
   </section>
 
-  <section data-tab="results">
+  <section data-tab="results" class="admin-only">
     <h2>9. Crane Schedule</h2>
     <div id="scheduleText" class="mono">-</div>
   </section>
@@ -1997,7 +2019,26 @@ function mean(arr,key){const vals=arr.map(x=>+x[key]).filter(Number.isFinite); r
 function smoothSeries(data,key,window=15){return data.map((d,i)=>{const a=data.slice(Math.max(0,i-window+1),i+1); return {ep:d.ep??i+1, value:mean(a,key), raw:+d[key]};}).filter(d=>Number.isFinite(d.value));}
 function drawLineChart(canvasId,series,opts={}){const cv=$(canvasId),ctx=cv.getContext('2d'),pad=34;ctx.clearRect(0,0,cv.width,cv.height);ctx.fillStyle='#020617';ctx.fillRect(0,0,cv.width,cv.height);ctx.strokeStyle='#1e293b';ctx.lineWidth=1;for(let i=0;i<=4;i++){const y=pad+(cv.height-pad*1.6-pad)*i/4;ctx.beginPath();ctx.moveTo(pad,y);ctx.lineTo(cv.width-pad/2,y);ctx.stroke();} const flat=series.flatMap(s=>s.points.map(p=>p.value)).filter(Number.isFinite); if(!flat.length){ctx.fillStyle='#94a3b8';ctx.fillText('learningCurve 데이터가 없습니다.',pad,cv.height/2);return;} const minY=opts.minY??Math.min(...flat), maxY=opts.maxY??Math.max(...flat), span=Math.max(1e-6,maxY-minY); const maxX=Math.max(1,...series.flatMap(s=>s.points.map(p=>p.ep||1))); const x=v=>pad+(v-1)/Math.max(1,maxX-1)*(cv.width-pad*1.5); const y=v=>cv.height-pad-(v-minY)/span*(cv.height-pad*1.8); ctx.fillStyle='#94a3b8';ctx.fillText(fmt(minY,1),4,cv.height-pad);ctx.fillText(fmt(maxY,1),4,pad);ctx.fillText(`ep 1-${maxX}`,cv.width-92,cv.height-8); series.forEach((s,idx)=>{ctx.strokeStyle=s.color||craneColor(idx);ctx.lineWidth=2;ctx.beginPath();s.points.forEach((p,i)=>{if(i===0)ctx.moveTo(x(p.ep),y(p.value));else ctx.lineTo(x(p.ep),y(p.value));});ctx.stroke();ctx.fillStyle=s.color||craneColor(idx);ctx.fillText(s.label,pad+idx*130,16);});}
 function downloadCurrentEventsCsv(){const ev=currentPolicyResult?.events||[]; if(!ev.length)return; const rows=[['craneId','liftId','start','finish','teardown','finalTeardown','travel','setup','duration','liftStart','liftFinish','finalTeardownStart','finalTeardownFinish','radiusCenterX','radiusCenterY','liftX','liftY','actualLiftRadius','ratedMaxRadius','loadWeightT','capacityAtActualT','capacityMarginT','craneRadius','softInterference','hardMask']]; ev.forEach(e=>rows.push([e.craneId,e.liftId,e.start,e.finish,e.teardown||0,e.finalTeardown||0,e.travel||0,e.setup||0,e.duration||0,e.liftStart??'',e.liftFinish??'',e.finalTeardownStart??'',e.finalTeardownFinish??'',e.radiusCenterX,e.radiusCenterY,e.liftX,e.liftY,e.actualLiftRadius,e.ratedMaxRadius??'',e.loadWeightT??'',e.capacityAtActualT??'',e.capacityMarginT??'',e.craneRadius??e.dangerRadius??'',e.softConflict||0,e.hardMask||0])); const csv=rows.map(r=>r.map(v=>`"${String(v??'').replaceAll('"','""')}"`).join(',')).join('\n'); const blob=new Blob([csv],{type:'text/csv'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='pytorch_mappo_events.csv';a.click();URL.revokeObjectURL(url);}
-window.addEventListener('load',()=>{['planCanvas','replayCanvas','arLayoutPreview','gameCanvas'].forEach(id=>{const cv=$(id); if(cv) installSiteCanvasNav(cv);}); renderCapacityCurveTable(); drawReplayFrame({},0); installPlanCanvasHandlers(); installTeardownTimeSync(); initPlanLayout(); syncAutoRewardLayoutInfo(); loadModelList(); updateInitModelUI(); _loadCraneTypes(); renderCraneTypes(); updateSeedRunsUI(); _refreshTrainRestrictedUI(); _renderAutoRewardHead(); ['trEpisodes','trBaseSeed','trValCount'].forEach(id=>{const el=$(id); if(el) el.addEventListener('input',()=>{if($('trEachEpisodeNew')?.checked) updateSeedRunsUI();});}); window.addEventListener('resize', ()=>{drawCapacityCurvePreview(); refreshPlanCapacityCurvePreview();});});
+function toggleAdmin(enabled){
+  document.body.classList.toggle('show-admin', !!enabled);
+  try{ localStorage.setItem('craneAdminMode', enabled ? '1' : '0'); }catch(e){}
+  // Re-anchor to game tab when leaving admin mode so the user isn't stuck
+  // on a hidden section.
+  if(!enabled) showTab('game');
+}
+
+function initAdminMode(){
+  let saved = false;
+  try{ saved = localStorage.getItem('craneAdminMode') === '1'; }catch(e){}
+  const cb = $('adminToggle');
+  if(cb) cb.checked = saved;
+  document.body.classList.toggle('show-admin', saved);
+  // Always start on the game tab on page load — admin can switch via the
+  // newly-visible tab bar.
+  showTab('game');
+}
+
+window.addEventListener('load',()=>{initAdminMode();['planCanvas','replayCanvas','arLayoutPreview','gameCanvas'].forEach(id=>{const cv=$(id); if(cv) installSiteCanvasNav(cv);}); renderCapacityCurveTable(); drawReplayFrame({},0); installPlanCanvasHandlers(); installTeardownTimeSync(); initPlanLayout(); syncAutoRewardLayoutInfo(); loadModelList(); updateInitModelUI(); _loadCraneTypes(); renderCraneTypes(); updateSeedRunsUI(); _refreshTrainRestrictedUI(); _renderAutoRewardHead(); ['trEpisodes','trBaseSeed','trValCount'].forEach(id=>{const el=$(id); if(el) el.addEventListener('input',()=>{if($('trEachEpisodeNew')?.checked) updateSeedRunsUI();});}); window.addEventListener('resize', ()=>{drawCapacityCurvePreview(); refreshPlanCapacityCurvePreview();});});
 
 // ============================================================================
 // Game tab (사람 풀이 / Bradley-Terry IRL data collection — Phase 1)
