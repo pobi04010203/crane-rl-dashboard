@@ -69,6 +69,27 @@ SCENARIOS: Dict[str, Dict] = {
     # =========================================================
     # Tutorial — single goal, no traps, learn the click loop
     # =========================================================
+    # TUT_00 is the explicit "walkthrough" scenario. Selecting it always
+    # launches the step-by-step tutorial overlay (regardless of whether the
+    # user has seen it before). Minimal layout — 1 crane, 2 lifts — so the
+    # learner can focus on the gestures instead of planning.
+    "TUT_00": {
+        "id": "TUT_00",
+        "tier": "tutorial",
+        "name": "튜토리얼 가이드 — 처음이라면 여기부터",
+        "description": "조작법 8단계 가이드가 자동으로 뜹니다. 크레인 1대로 양중 2개만 옮기면 끝 — 클릭, 드래그, step 진행, undo 까지 한 판에 익힐 수 있습니다.",
+        "difficulty": 1,
+        "walkthrough": True,
+        "layout": {
+            "cranes": [{"id": "C1", "x": 20, "y": 25}],
+            "lifts": [
+                {"id": "L1", "x": 45, "y": 35, "weight_t": 10},
+                {"id": "L2", "x": 55, "y": 60, "weight_t": 10},
+            ],
+            "restrictedZones": [],
+        },
+        "config": _default_config(),
+    },
     "TUT_01": {
         "id": "TUT_01",
         "tier": "tutorial",
@@ -133,6 +154,29 @@ SCENARIOS: Dict[str, Dict] = {
         "config": _default_config(crane_radius=22.0),
     },
 
+    "TUT_04": {
+        "id": "TUT_04",
+        "tier": "tutorial",
+        "name": "튜토리얼 4 — 우회 경로 익히기",
+        "description": "크레인 1대로 양중 4개. 가운데 큰 제한구역 1개가 있어 매 양중마다 우회 경로가 필요합니다. movePath 잔상으로 경로를 확인해 보세요.",
+        "difficulty": 2,
+        "layout": {
+            "cranes": [
+                {"id": "C1", "x": 15, "y": 15},
+            ],
+            "lifts": [
+                {"id": "L1", "x": 32, "y": 30, "weight_t": 10},
+                {"id": "L2", "x": 75, "y": 28, "weight_t": 10},
+                {"id": "L3", "x": 78, "y": 75, "weight_t": 10},
+                {"id": "L4", "x": 28, "y": 75, "weight_t": 10},
+            ],
+            "restrictedZones": [
+                {"id": "RZ1", "x1": 38, "y1": 38, "x2": 62, "y2": 62},
+            ],
+        },
+        "config": _default_config(crane_radius=22.0),
+    },
+
     # =========================================================
     # Standard — typical site, mild trade-offs
     # =========================================================
@@ -190,6 +234,36 @@ SCENARIOS: Dict[str, Dict] = {
             ],
         },
         "config": _default_config(crane_radius=22.0),
+    },
+
+    "STD_04": {
+        "id": "STD_04",
+        "tier": "standard",
+        "name": "표준 4 — 양옆 제한구역 좁은 통로",
+        "description": "좌우에 큰 제한구역 2개가 있어 가운데 통로로만 양중에 접근할 수 있습니다. 어느 크레인이 어느 쪽 영역을 책임질지 분담이 makespan을 좌우.",
+        "difficulty": 3,
+        "layout": {
+            "cranes": [
+                {"id": "C1", "x": 50, "y": 12},
+                {"id": "C2", "x": 50, "y": 88},
+            ],
+            "lifts": [
+                {"id": "L1", "x": 20, "y": 30, "weight_t": 12},
+                {"id": "L2", "x": 35, "y": 30, "weight_t": 12},
+                {"id": "L3", "x": 65, "y": 30, "weight_t": 12},
+                {"id": "L4", "x": 80, "y": 30, "weight_t": 12},
+                {"id": "L5", "x": 50, "y": 50, "weight_t": 14},
+                {"id": "L6", "x": 20, "y": 70, "weight_t": 12},
+                {"id": "L7", "x": 35, "y": 70, "weight_t": 12},
+                {"id": "L8", "x": 65, "y": 70, "weight_t": 12},
+                {"id": "L9", "x": 80, "y": 70, "weight_t": 12},
+            ],
+            "restrictedZones": [
+                {"id": "RZ1", "x1": 12, "y1": 40, "x2": 40, "y2": 60},
+                {"id": "RZ2", "x1": 60, "y1": 40, "x2": 88, "y2": 60},
+            ],
+        },
+        "config": _default_config(crane_radius=20.0),
     },
 
     "STD_03": {
@@ -347,6 +421,49 @@ SCENARIOS: Dict[str, Dict] = {
             lift_weight_max_t=30.0,
         ),
     },
+    "EXP_04": {
+        "id": "EXP_04",
+        "tier": "expert",
+        "name": "전문가 4 — 분리된 영역 + 경계 양중",
+        "description": "수직 제한구역 2개가 현장을 세 영역으로 나눕니다. 각 크레인이 책임지는 영역이 자연스럽게 갈리지만, 경계의 무거운 양중(L10~L12)은 정격 여유가 빠듯해 어떤 크레인이 처리할지 트레이드오프가 발생합니다.",
+        "difficulty": 4,
+        "layout": {
+            "cranes": [
+                {"id": "C1", "x": 15, "y": 15},
+                {"id": "C2", "x": 85, "y": 15},
+                {"id": "C3", "x": 50, "y": 88},
+            ],
+            "lifts": [
+                # 좌측 영역 (C1 자연 담당)
+                {"id": "L1", "x": 25, "y": 30, "weight_t": 12},
+                {"id": "L2", "x": 35, "y": 40, "weight_t": 12},
+                {"id": "L3", "x": 22, "y": 55, "weight_t": 10},
+                # 우측 영역 (C2 자연 담당)
+                {"id": "L4", "x": 65, "y": 30, "weight_t": 12},
+                {"id": "L5", "x": 78, "y": 40, "weight_t": 12},
+                {"id": "L6", "x": 75, "y": 25, "weight_t": 10},
+                # 하단 영역 (C3 자연 담당)
+                {"id": "L7", "x": 30, "y": 72, "weight_t": 14},
+                {"id": "L8", "x": 50, "y": 72, "weight_t": 14},
+                {"id": "L9", "x": 70, "y": 72, "weight_t": 14},
+                # 경계 무거운 양중 — 정격 여유가 빠듯해 가까운 크레인 필요
+                {"id": "L10", "x": 50, "y": 28, "weight_t": 18},
+                {"id": "L11", "x": 32, "y": 58, "weight_t": 16},
+                {"id": "L12", "x": 68, "y": 58, "weight_t": 16},
+            ],
+            "restrictedZones": [
+                # 좌측 수직 차단벽 (좌-가운데 영역 분리)
+                {"id": "RZ1", "x1": 40, "y1": 38, "x2": 48, "y2": 68},
+                # 우측 수직 차단벽 (우-가운데 영역 분리)
+                {"id": "RZ2", "x1": 52, "y1": 38, "x2": 60, "y2": 68},
+            ],
+        },
+        "config": _default_config(
+            crane_radius=22.0,
+            crane_capacity_curve=EXPERT_CAPACITY_CURVE,
+            lift_weight_max_t=30.0,
+        ),
+    },
 }
 
 
@@ -380,8 +497,15 @@ def list_scenarios(tier: Optional[str] = None) -> List[Dict]:
             "num_cranes": len(s["layout"]["cranes"]),
             "num_lifts": len(s["layout"]["lifts"]),
             "num_restricted": len(s["layout"]["restrictedZones"]),
+            "walkthrough": bool(s.get("walkthrough", False)),
         })
-    out.sort(key=lambda s: (TIER_ORDER.index(s["tier"]) if s["tier"] in TIER_ORDER else 99, s["id"]))
+    # Sort tutorial walkthrough scenarios to the very top of the tutorial tier
+    # so first-time players see it before TUT_01..TUT_04.
+    out.sort(key=lambda s: (
+        TIER_ORDER.index(s["tier"]) if s["tier"] in TIER_ORDER else 99,
+        0 if s.get("walkthrough") else 1,
+        s["id"],
+    ))
     return out
 
 

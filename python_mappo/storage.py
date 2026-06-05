@@ -20,11 +20,14 @@ Schema is auto-created on first use; safe to call repeatedly.
 from __future__ import annotations
 
 import json
+import hashlib
 import os
 import re
+import secrets
 import threading
 import time
-from datetime import datetime
+import uuid
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -33,8 +36,12 @@ ROOT = Path(__file__).resolve().parent.parent
 PLAYS_DIR = ROOT / "human_plays"
 PREFERENCES_DIR = ROOT / "human_preferences"
 IRL_DIR = ROOT / "irl_priors"
+AUTH_DIR = ROOT / "auth_data"
+AUTH_USERS_PATH = AUTH_DIR / "users.json"
+AUTH_SESSIONS_PATH = AUTH_DIR / "sessions.json"
 
 DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
+AUTH_SESSION_DAYS = int(os.environ.get("CRANE_AUTH_SESSION_DAYS", "30") or 30)
 
 PLAY_REF_PG_PREFIX = "pg:plays:"
 PREF_REF_PG_PREFIX = "pg:preferences:"
@@ -54,7 +61,46 @@ _FILE_KIND_PREFIXES = {
 
 _pg_conn = None
 _pg_lock = threading.Lock()
+_auth_file_lock = threading.Lock()
 _NICK_RE = re.compile(r"[^A-Za-z0-9가-힣_-]")
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_PBKDF2_ITERATIONS = 260_000
+
+# Role categories — frontend sends a composed string like
+#   '일반인' | '대학생·3학년' | '대학생·석사' | '전문가·10년차'
+# We persist both the raw string (for display) and structured columns for
+# direct SQL aggregation. Anything that doesn't match the documented format
+# (e.g. legacy free-text 'ex) 양중계획 8년차') is stored as role_kind='other'
+# with grade/years NULL, so old rows still group cleanly.
+ROLE_KIND_GENERAL = "general"
+ROLE_KIND_STUDENT = "student"
+ROLE_KIND_EXPERT  = "expert"
+ROLE_KIND_OTHER   = "other"
+_ROLE_EXPERT_YEARS_RE = re.compile(r"전문가·(\d{1,3})년차")
+_ROLE_STUDENT_GRADE_RE = re.compile(r"대학생·(.+)$")
+
+
+def _parse_role(role):
+    """Return (kind, grade, years) parsed from the composed role string.
+    None inputs / empty strings → (None, None, None) so the columns stay
+    NULL rather than carrying a misleading 'other' classification."""
+    text = str(role or "").strip()
+    if not text:
+        return (None, None, None)
+    if text == "일반인":
+        return (ROLE_KIND_GENERAL, None, None)
+    m = _ROLE_STUDENT_GRADE_RE.match(text)
+    if m:
+        grade = m.group(1).strip()[:32] or None
+        return (ROLE_KIND_STUDENT, grade, None)
+    m = _ROLE_EXPERT_YEARS_RE.match(text)
+    if m:
+        try:
+            years = max(0, min(60, int(m.group(1))))
+        except ValueError:
+            years = None
+        return (ROLE_KIND_EXPERT, None, years)
+    return (ROLE_KIND_OTHER, None, None)
 
 
 def storage_kind() -> str:
@@ -99,8 +145,30 @@ def _init_pg_schema(conn):
     with conn.cursor() as cur:
         cur.execute(
             """
+            CREATE TABLE IF NOT EXISTS user_accounts (
+                id             UUID PRIMARY KEY,
+                email          TEXT NOT NULL UNIQUE,
+                display_name   TEXT NOT NULL,
+                role           TEXT,
+                password_hash  TEXT NOT NULL,
+                created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+                last_login_at  TIMESTAMPTZ
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_user_accounts_email_lower
+                ON user_accounts (lower(email));
+
+            CREATE TABLE IF NOT EXISTS auth_sessions (
+                token_hash  TEXT PRIMARY KEY,
+                user_id     UUID NOT NULL REFERENCES user_accounts(id) ON DELETE CASCADE,
+                created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+                expires_at  TIMESTAMPTZ NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_auth_sessions_user ON auth_sessions(user_id);
+            CREATE INDEX IF NOT EXISTS idx_auth_sessions_expires ON auth_sessions(expires_at);
+
             CREATE TABLE IF NOT EXISTS plays (
                 id           BIGSERIAL PRIMARY KEY,
+                user_id      UUID,
                 scenario_id  TEXT NOT NULL,
                 tier         TEXT NOT NULL,
                 nickname     TEXT NOT NULL,
@@ -113,6 +181,7 @@ def _init_pg_schema(conn):
 
             CREATE TABLE IF NOT EXISTS preferences (
                 id           BIGSERIAL PRIMARY KEY,
+                user_id      UUID,
                 scenario_id  TEXT NOT NULL,
                 tier         TEXT NOT NULL,
                 nickname     TEXT,
@@ -130,8 +199,285 @@ def _init_pg_schema(conn):
                 doc         JSONB NOT NULL
             );
             CREATE INDEX IF NOT EXISTS idx_irl_kind_created ON irl_artifacts(kind, created_at DESC);
+
+            ALTER TABLE plays ADD COLUMN IF NOT EXISTS user_id UUID;
+            ALTER TABLE preferences ADD COLUMN IF NOT EXISTS user_id UUID;
+            CREATE INDEX IF NOT EXISTS idx_plays_user ON plays(user_id);
+            CREATE INDEX IF NOT EXISTS idx_prefs_user ON preferences(user_id);
+
+            -- Structured role columns (parsed from the role text). Added via
+            -- IF NOT EXISTS so re-running on an existing DB is safe.
+            ALTER TABLE user_accounts ADD COLUMN IF NOT EXISTS role_kind  TEXT;
+            ALTER TABLE user_accounts ADD COLUMN IF NOT EXISTS role_grade TEXT;
+            ALTER TABLE user_accounts ADD COLUMN IF NOT EXISTS role_years SMALLINT;
+            ALTER TABLE plays          ADD COLUMN IF NOT EXISTS role_kind  TEXT;
+            ALTER TABLE plays          ADD COLUMN IF NOT EXISTS role_grade TEXT;
+            ALTER TABLE plays          ADD COLUMN IF NOT EXISTS role_years SMALLINT;
+            ALTER TABLE preferences    ADD COLUMN IF NOT EXISTS role_kind  TEXT;
+            ALTER TABLE preferences    ADD COLUMN IF NOT EXISTS role_grade TEXT;
+            ALTER TABLE preferences    ADD COLUMN IF NOT EXISTS role_years SMALLINT;
+            CREATE INDEX IF NOT EXISTS idx_user_role_kind  ON user_accounts(role_kind);
+            CREATE INDEX IF NOT EXISTS idx_plays_role_kind ON plays(role_kind);
+            CREATE INDEX IF NOT EXISTS idx_prefs_role_kind ON preferences(role_kind);
             """
         )
+        _backfill_structured_roles(conn)
+
+
+def _backfill_structured_roles(conn):
+    """Populate role_kind/role_grade/role_years on rows that pre-date the
+    structured columns. Only touches rows where role_kind IS NULL — safe to
+    re-run, becomes a no-op once everything is backfilled."""
+    with conn.cursor() as cur:
+        # user_accounts has a TEXT 'role' column we can read directly.
+        cur.execute("SELECT id, role FROM user_accounts WHERE role_kind IS NULL")
+        for uid, role in cur.fetchall():
+            kind, grade, years = _parse_role(role)
+            cur.execute(
+                "UPDATE user_accounts SET role_kind=%s, role_grade=%s, role_years=%s WHERE id=%s",
+                (kind, grade, years, uid),
+            )
+        # plays / preferences keep role inside doc->'meta'->>'role'.
+        for table in ("plays", "preferences"):
+            cur.execute(
+                f"SELECT id, doc->'meta'->>'role' FROM {table} WHERE role_kind IS NULL"
+            )
+            for row_id, role in cur.fetchall():
+                kind, grade, years = _parse_role(role)
+                cur.execute(
+                    f"UPDATE {table} SET role_kind=%s, role_grade=%s, role_years=%s WHERE id=%s",
+                    (kind, grade, years, row_id),
+                )
+
+
+# ----------------------------------------------------------------------
+# Auth users + sessions
+
+def _normalize_email(email: str) -> str:
+    email = str(email or "").strip().lower()
+    if not _EMAIL_RE.match(email):
+        raise ValueError("올바른 이메일 주소를 입력하세요. 예: user@example.com")
+    return email
+
+
+def _display_name(raw: str, fallback: str = "user") -> str:
+    cleaned = _safe_segment(str(raw or "").strip(), fallback=fallback)
+    return cleaned[:24] or fallback
+
+
+def _hash_password(password: str) -> str:
+    if len(str(password or "")) < 6:
+        raise ValueError("password must be at least 6 characters")
+    salt = secrets.token_bytes(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, _PBKDF2_ITERATIONS)
+    return f"pbkdf2_sha256${_PBKDF2_ITERATIONS}${salt.hex()}${digest.hex()}"
+
+
+def _verify_password(password: str, encoded: str) -> bool:
+    try:
+        alg, iter_s, salt_hex, digest_hex = str(encoded or "").split("$", 3)
+        if alg != "pbkdf2_sha256":
+            return False
+        digest = hashlib.pbkdf2_hmac(
+            "sha256",
+            str(password or "").encode("utf-8"),
+            bytes.fromhex(salt_hex),
+            int(iter_s),
+        )
+        return secrets.compare_digest(digest.hex(), digest_hex)
+    except Exception:
+        return False
+
+
+def _public_user(row_or_doc: Any) -> Dict:
+    if isinstance(row_or_doc, dict):
+        created = row_or_doc.get("created_at")
+        role = row_or_doc.get("role") or ""
+        # Prefer pre-parsed structured fields when present (DB row uses
+        # _public_user via the tuple branch; file-fallback dicts go here).
+        kind  = row_or_doc.get("role_kind")
+        grade = row_or_doc.get("role_grade")
+        years = row_or_doc.get("role_years")
+        if kind is None and grade is None and years is None:
+            kind, grade, years = _parse_role(role)
+        return {
+            "id": str(row_or_doc.get("id") or ""),
+            "email": row_or_doc.get("email") or "",
+            "display_name": row_or_doc.get("display_name") or "user",
+            "role": role,
+            "role_kind": kind,
+            "role_grade": grade,
+            "role_years": years,
+            "created_at": created.isoformat() if isinstance(created, datetime) else created,
+        }
+    # Tuple form — produced by SELECT id, email, display_name, role, created_at[, role_kind, role_grade, role_years]
+    if len(row_or_doc) >= 8:
+        uid, email, display_name, role, created_at, kind, grade, years = row_or_doc[:8]
+    else:
+        uid, email, display_name, role, created_at = row_or_doc
+        kind, grade, years = _parse_role(role)
+    return {
+        "id": str(uid),
+        "email": email,
+        "display_name": display_name,
+        "role": role or "",
+        "role_kind": kind,
+        "role_grade": grade,
+        "role_years": years,
+        "created_at": created_at.isoformat() if isinstance(created_at, datetime) else created_at,
+    }
+
+
+def _read_auth_file(path: Path, fallback: Any) -> Any:
+    try:
+        if not path.exists():
+            return fallback
+        return json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return fallback
+
+
+def _write_auth_file(path: Path, data: Any):
+    AUTH_DIR.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _token_hash(token: str) -> str:
+    return hashlib.sha256(str(token or "").encode("utf-8")).hexdigest()
+
+
+def create_user(email: str, password: str, display_name: str = "", role: str = "") -> Dict:
+    email_n = _normalize_email(email)
+    name = _display_name(display_name, fallback=email_n.split("@", 1)[0])
+    role_s = str(role or "")[:80]
+    role_kind, role_grade, role_years = _parse_role(role_s)
+    password_hash = _hash_password(password)
+    user_id = str(uuid.uuid4())
+    conn = _get_pg_conn()
+    if conn is not None:
+        with conn.cursor() as cur:
+            cur.execute("SELECT id FROM user_accounts WHERE lower(email) = lower(%s)", (email_n,))
+            if cur.fetchone():
+                raise ValueError("이미 가입된 이메일입니다")
+            cur.execute(
+                "INSERT INTO user_accounts (id, email, display_name, role, password_hash, role_kind, role_grade, role_years) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s) "
+                "RETURNING id, email, display_name, role, created_at, role_kind, role_grade, role_years",
+                (user_id, email_n, name, role_s, password_hash, role_kind, role_grade, role_years),
+            )
+            return _public_user(cur.fetchone())
+    with _auth_file_lock:
+        users = _read_auth_file(AUTH_USERS_PATH, [])
+        if any(str(u.get("email", "")).lower() == email_n for u in users):
+            raise ValueError("이미 가입된 이메일입니다")
+        doc = {
+            "id": user_id,
+            "email": email_n,
+            "display_name": name,
+            "role": role_s,
+            "role_kind": role_kind,
+            "role_grade": role_grade,
+            "role_years": role_years,
+            "password_hash": password_hash,
+            "created_at": datetime.utcnow().isoformat(),
+            "last_login_at": None,
+        }
+        users.append(doc)
+        _write_auth_file(AUTH_USERS_PATH, users)
+        return _public_user(doc)
+
+
+def authenticate_user(email: str, password: str) -> Optional[Dict]:
+    email_n = _normalize_email(email)
+    conn = _get_pg_conn()
+    if conn is not None:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT id, email, display_name, role, created_at, role_kind, role_grade, role_years, password_hash "
+                "FROM user_accounts WHERE lower(email) = lower(%s)",
+                (email_n,),
+            )
+            row = cur.fetchone()
+            if not row or not _verify_password(password, row[8]):
+                return None
+            cur.execute("UPDATE user_accounts SET last_login_at = now() WHERE id = %s", (row[0],))
+            return _public_user(row[:8])
+    with _auth_file_lock:
+        users = _read_auth_file(AUTH_USERS_PATH, [])
+        for u in users:
+            if str(u.get("email", "")).lower() == email_n and _verify_password(password, u.get("password_hash", "")):
+                u["last_login_at"] = datetime.utcnow().isoformat()
+                _write_auth_file(AUTH_USERS_PATH, users)
+                return _public_user(u)
+    return None
+
+
+def create_auth_session(user_id: str) -> str:
+    token = secrets.token_urlsafe(32)
+    token_h = _token_hash(token)
+    expires_at = datetime.utcnow() + timedelta(days=max(1, AUTH_SESSION_DAYS))
+    conn = _get_pg_conn()
+    if conn is not None:
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM auth_sessions WHERE expires_at < now()")
+            cur.execute(
+                "INSERT INTO auth_sessions (token_hash, user_id, expires_at) VALUES (%s, %s, %s)",
+                (token_h, user_id, expires_at),
+            )
+        return token
+    with _auth_file_lock:
+        sessions = _read_auth_file(AUTH_SESSIONS_PATH, {})
+        now = time.time()
+        sessions = {k: v for k, v in sessions.items() if float(v.get("expires_at", 0) or 0) > now}
+        sessions[token_h] = {"user_id": user_id, "created_at": now, "expires_at": expires_at.timestamp()}
+        _write_auth_file(AUTH_SESSIONS_PATH, sessions)
+    return token
+
+
+def load_auth_session(token: str) -> Optional[Dict]:
+    if not token:
+        return None
+    token_h = _token_hash(token)
+    conn = _get_pg_conn()
+    if conn is not None:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT u.id, u.email, u.display_name, u.role, u.created_at, "
+                "u.role_kind, u.role_grade, u.role_years "
+                "FROM auth_sessions s JOIN user_accounts u ON u.id = s.user_id "
+                "WHERE s.token_hash = %s AND s.expires_at > now()",
+                (token_h,),
+            )
+            row = cur.fetchone()
+            return _public_user(row) if row else None
+    with _auth_file_lock:
+        sessions = _read_auth_file(AUTH_SESSIONS_PATH, {})
+        sess = sessions.get(token_h)
+        if not sess or float(sess.get("expires_at", 0) or 0) <= time.time():
+            return None
+        users = _read_auth_file(AUTH_USERS_PATH, [])
+        for u in users:
+            if str(u.get("id")) == str(sess.get("user_id")):
+                return _public_user(u)
+    return None
+
+
+def delete_auth_session(token: str) -> bool:
+    if not token:
+        return False
+    token_h = _token_hash(token)
+    conn = _get_pg_conn()
+    if conn is not None:
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM auth_sessions WHERE token_hash = %s", (token_h,))
+            return cur.rowcount > 0
+    with _auth_file_lock:
+        sessions = _read_auth_file(AUTH_SESSIONS_PATH, {})
+        existed = token_h in sessions
+        if existed:
+            sessions.pop(token_h, None)
+            _write_auth_file(AUTH_SESSIONS_PATH, sessions)
+        return existed
 
 
 # ----------------------------------------------------------------------
@@ -140,18 +486,28 @@ def _init_pg_schema(conn):
 def save_play(doc: Dict) -> str:
     """Persist a play doc. Returns an opaque reference accepted by load_play.
     Falls back to file storage when no DATABASE_URL is configured."""
+    # Parse role text into structured (kind, grade, years) and embed into
+    # doc.meta so file-mode reads see the same fields as the DB columns.
+    meta = doc.setdefault("meta", {})
+    role_kind, role_grade, role_years = _parse_role(meta.get("role"))
+    meta["role_kind"]  = role_kind
+    meta["role_grade"] = role_grade
+    meta["role_years"] = role_years
     conn = _get_pg_conn()
     if conn is not None:
-        meta = doc.get("meta") or {}
         with conn.cursor() as cur:
             cur.execute(
-                "INSERT INTO plays (scenario_id, tier, nickname, role, doc) "
-                "VALUES (%s, %s, %s, %s, %s::jsonb) RETURNING id",
+                "INSERT INTO plays (user_id, scenario_id, tier, nickname, role, role_kind, role_grade, role_years, doc) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb) RETURNING id",
                 (
+                    meta.get("user_id") or None,
                     meta.get("scenario_id") or "unknown",
                     meta.get("tier") or "unknown",
                     meta.get("nickname") or "anon",
                     meta.get("role") or "",
+                    role_kind,
+                    role_grade,
+                    role_years,
                     json.dumps(doc, ensure_ascii=False),
                 ),
             )
@@ -179,17 +535,34 @@ def save_play(doc: Dict) -> str:
 
 
 def _row_to_play_summary(row) -> Dict:
-    pid, scen, tier, nick, submitted_at, doc = row
+    # Postgres SELECT may be the 7-col legacy or the 10-col form that surfaces
+    # the new structured-role columns. Accept either so existing callers don't
+    # break and so we can move list_plays to the wider SELECT incrementally.
+    if len(row) >= 10:
+        pid, user_id, scen, tier, nick, submitted_at, role_kind, role_grade, role_years, doc = row
+    else:
+        pid, user_id, scen, tier, nick, submitted_at, doc = row
+        role_kind = role_grade = role_years = None
     if isinstance(doc, str):
         doc = json.loads(doc)
     meta = doc.get("meta") or {}
     outcome = doc.get("outcome") or {}
     snap = doc.get("scorer_snapshot") or {}
+    if role_kind is None and role_grade is None and role_years is None:
+        role_kind  = meta.get("role_kind")
+        role_grade = meta.get("role_grade")
+        role_years = meta.get("role_years")
     return {
         "path": f"{PLAY_REF_PG_PREFIX}{pid}",
+        "user_id": str(user_id) if user_id else meta.get("user_id"),
         "scenario_id": scen,
         "tier": tier,
         "nickname": nick,
+        "display_name": meta.get("display_name") or nick,
+        "role": meta.get("role"),
+        "role_kind": role_kind,
+        "role_grade": role_grade,
+        "role_years": role_years,
         "submitted_at": submitted_at.isoformat() if isinstance(submitted_at, datetime) else submitted_at,
         "play_seconds": meta.get("play_seconds"),
         "undo_count": meta.get("undo_count"),
@@ -201,10 +574,12 @@ def _row_to_play_summary(row) -> Dict:
     }
 
 
-def list_plays(scenario_id: Optional[str] = None, tier: Optional[str] = None) -> List[Dict]:
+def list_plays(scenario_id: Optional[str] = None, tier: Optional[str] = None,
+               user_id: Optional[str] = None) -> List[Dict]:
     conn = _get_pg_conn()
     if conn is not None:
-        sql = ("SELECT id, scenario_id, tier, nickname, submitted_at, doc "
+        sql = ("SELECT id, user_id, scenario_id, tier, nickname, submitted_at, "
+               "role_kind, role_grade, role_years, doc "
                "FROM plays")
         params: List[Any] = []
         wheres = []
@@ -212,6 +587,8 @@ def list_plays(scenario_id: Optional[str] = None, tier: Optional[str] = None) ->
             wheres.append("scenario_id = %s"); params.append(scenario_id)
         if tier:
             wheres.append("tier = %s"); params.append(tier)
+        if user_id:
+            wheres.append("user_id = %s"); params.append(user_id)
         if wheres:
             sql += " WHERE " + " AND ".join(wheres)
         sql += " ORDER BY id DESC"
@@ -241,13 +618,26 @@ def list_plays(scenario_id: Optional[str] = None, tier: Optional[str] = None) ->
                 except Exception:
                     continue
                 meta = doc.get("meta") or {}
+                if user_id and str(meta.get("user_id") or "") != str(user_id):
+                    continue
                 outcome = doc.get("outcome") or {}
                 snap = doc.get("scorer_snapshot") or {}
+                # Older files may not have the structured role embedded yet;
+                # parse on the fly so file-mode listings match DB-mode shape.
+                rk = meta.get("role_kind"); rg = meta.get("role_grade"); ry = meta.get("role_years")
+                if rk is None and rg is None and ry is None:
+                    rk, rg, ry = _parse_role(meta.get("role"))
                 out_f.append({
                     "path": str(f.relative_to(ROOT)),
+                    "user_id": meta.get("user_id"),
                     "scenario_id": meta.get("scenario_id"),
                     "tier": meta.get("tier"),
                     "nickname": meta.get("nickname"),
+                    "display_name": meta.get("display_name") or meta.get("nickname"),
+                    "role": meta.get("role"),
+                    "role_kind": rk,
+                    "role_grade": rg,
+                    "role_years": ry,
                     "submitted_at": meta.get("submitted_at"),
                     "play_seconds": meta.get("play_seconds"),
                     "undo_count": meta.get("undo_count"),
@@ -294,6 +684,37 @@ def load_play(ref: str) -> Optional[Dict]:
         return None
 
 
+def delete_play(ref: str) -> bool:
+    """Delete a single play by opaque ref. Returns True if a row/file was
+    removed, False if not found. Same sandboxing as load_play — file refs
+    must resolve under PLAYS_DIR, anything outside is refused."""
+    if not ref:
+        return False
+    if ref.startswith(PLAY_REF_PG_PREFIX):
+        conn = _get_pg_conn()
+        if conn is None:
+            return False
+        try:
+            play_id = int(ref[len(PLAY_REF_PG_PREFIX):])
+        except ValueError:
+            return False
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM plays WHERE id = %s", (play_id,))
+            return cur.rowcount > 0
+    target = (ROOT / ref).resolve()
+    try:
+        target.relative_to(PLAYS_DIR.resolve())
+    except ValueError:
+        return False
+    if not target.exists() or not target.is_file():
+        return False
+    try:
+        target.unlink()
+        return True
+    except Exception:
+        return False
+
+
 # ----------------------------------------------------------------------
 # Preferences
 
@@ -301,18 +722,26 @@ def save_preference(doc: Dict) -> str:
     """Persist a preference doc. `doc` must already include the standard
     keys ({meta, chosen, ai_baseline, human_play_path, reason}). Returns an
     opaque reference."""
+    meta = doc.setdefault("meta", {})
+    role_kind, role_grade, role_years = _parse_role(meta.get("role"))
+    meta["role_kind"]  = role_kind
+    meta["role_grade"] = role_grade
+    meta["role_years"] = role_years
     conn = _get_pg_conn()
     if conn is not None:
-        meta = doc.get("meta") or {}
         with conn.cursor() as cur:
             cur.execute(
-                "INSERT INTO preferences (scenario_id, tier, nickname, chosen, doc) "
-                "VALUES (%s, %s, %s, %s, %s::jsonb) RETURNING id",
+                "INSERT INTO preferences (user_id, scenario_id, tier, nickname, chosen, role_kind, role_grade, role_years, doc) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb) RETURNING id",
                 (
+                    meta.get("user_id") or None,
                     meta.get("scenario_id") or "unknown",
                     meta.get("tier") or "unknown",
                     meta.get("nickname") or "anon",
                     doc.get("chosen") or "tie",
+                    role_kind,
+                    role_grade,
+                    role_years,
                     json.dumps(doc, ensure_ascii=False),
                 ),
             )
@@ -339,16 +768,20 @@ def save_preference(doc: Dict) -> str:
     return str(path.relative_to(ROOT))
 
 
-def list_preferences(scenario_id: Optional[str] = None, tier: Optional[str] = None) -> List[Dict]:
+def list_preferences(scenario_id: Optional[str] = None, tier: Optional[str] = None,
+                     user_id: Optional[str] = None) -> List[Dict]:
     conn = _get_pg_conn()
     if conn is not None:
-        sql = "SELECT id, scenario_id, tier, nickname, chosen, created_at, doc FROM preferences"
+        sql = ("SELECT id, user_id, scenario_id, tier, nickname, chosen, created_at, "
+               "role_kind, role_grade, role_years, doc FROM preferences")
         params: List[Any] = []
         wheres = []
         if scenario_id:
             wheres.append("scenario_id = %s"); params.append(scenario_id)
         if tier:
             wheres.append("tier = %s"); params.append(tier)
+        if user_id:
+            wheres.append("user_id = %s"); params.append(user_id)
         if wheres:
             sql += " WHERE " + " AND ".join(wheres)
         sql += " ORDER BY id DESC"
@@ -356,14 +789,27 @@ def list_preferences(scenario_id: Optional[str] = None, tier: Optional[str] = No
         with conn.cursor() as cur:
             cur.execute(sql, params)
             for row in cur.fetchall():
-                pid, scen, tier_r, nick, chosen, ts, doc = row
+                if len(row) >= 11:
+                    pid, uid, scen, tier_r, nick, chosen, ts, rk, rg, ry, doc = row
+                else:
+                    pid, uid, scen, tier_r, nick, chosen, ts, doc = row
+                    rk = rg = ry = None
                 if isinstance(doc, str):
                     doc = json.loads(doc)
+                meta = doc.get("meta") or {}
+                if rk is None and rg is None and ry is None:
+                    rk = meta.get("role_kind"); rg = meta.get("role_grade"); ry = meta.get("role_years")
                 out.append({
                     "path": f"{PREF_REF_PG_PREFIX}{pid}",
+                    "user_id": str(uid) if uid else meta.get("user_id"),
                     "scenario_id": scen,
                     "tier": tier_r,
                     "nickname": nick,
+                    "display_name": meta.get("display_name") or nick,
+                    "role": meta.get("role"),
+                    "role_kind": rk,
+                    "role_grade": rg,
+                    "role_years": ry,
                     "chosen": chosen,
                     "reason": doc.get("reason"),
                     "ts": ts.isoformat() if isinstance(ts, datetime) else ts,
@@ -389,11 +835,22 @@ def list_preferences(scenario_id: Optional[str] = None, tier: Optional[str] = No
                 except Exception:
                     continue
                 meta = doc.get("meta") or {}
+                if user_id and str(meta.get("user_id") or "") != str(user_id):
+                    continue
+                rk = meta.get("role_kind"); rg = meta.get("role_grade"); ry = meta.get("role_years")
+                if rk is None and rg is None and ry is None:
+                    rk, rg, ry = _parse_role(meta.get("role"))
                 out_f.append({
                     "path": str(f.relative_to(ROOT)),
+                    "user_id": meta.get("user_id"),
                     "scenario_id": meta.get("scenario_id"),
                     "tier": meta.get("tier"),
                     "nickname": meta.get("nickname"),
+                    "display_name": meta.get("display_name") or meta.get("nickname"),
+                    "role": meta.get("role"),
+                    "role_kind": rk,
+                    "role_grade": rg,
+                    "role_years": ry,
                     "chosen": doc.get("chosen"),
                     "reason": doc.get("reason"),
                     "ts": meta.get("ts"),
@@ -433,14 +890,44 @@ def load_preference(ref: str) -> Optional[Dict]:
         return None
 
 
+def delete_preference(ref: str) -> bool:
+    """Delete a single explicit-preference doc by opaque ref. File refs are
+    sandboxed under PREFERENCES_DIR. Returns True on success."""
+    if not ref:
+        return False
+    if ref.startswith(PREF_REF_PG_PREFIX):
+        conn = _get_pg_conn()
+        if conn is None:
+            return False
+        try:
+            pref_id = int(ref[len(PREF_REF_PG_PREFIX):])
+        except ValueError:
+            return False
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM preferences WHERE id = %s", (pref_id,))
+            return cur.rowcount > 0
+    target = (ROOT / ref).resolve()
+    try:
+        target.relative_to(PREFERENCES_DIR.resolve())
+    except ValueError:
+        return False
+    if not target.exists() or not target.is_file():
+        return False
+    try:
+        target.unlink()
+        return True
+    except Exception:
+        return False
+
+
 # ----------------------------------------------------------------------
 # Summaries
 
-def summary_by_scenario(tier: Optional[str] = None) -> List[Dict]:
+def summary_by_scenario(tier: Optional[str] = None, user_id: Optional[str] = None) -> List[Dict]:
     """Aggregate per-(scenario, tier) stats. Used by the leaderboard view.
     Driven by the unified list_plays so DB and file modes share the path."""
     import statistics
-    plays = list_plays(tier=tier)
+    plays = list_plays(tier=tier, user_id=user_id)
     buckets: Dict[tuple, List[Dict]] = {}
     for p in plays:
         key = (p.get("scenario_id") or "unknown", p.get("tier") or "unknown")
@@ -607,6 +1094,36 @@ def load_irl_artifact(ref: str) -> Optional[Dict]:
         return json.loads(target.read_text(encoding="utf-8"))
     except Exception:
         return None
+
+
+def delete_irl_artifact(ref: str) -> bool:
+    """Delete a single IRL artifact (prior / cross_validate / ab_report) by
+    opaque ref. File refs are sandboxed under IRL_DIR. Returns True on success."""
+    if not ref:
+        return False
+    if ref.startswith(IRL_REF_PG_PREFIX):
+        conn = _get_pg_conn()
+        if conn is None:
+            return False
+        try:
+            aid = int(ref[len(IRL_REF_PG_PREFIX):])
+        except ValueError:
+            return False
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM irl_artifacts WHERE id = %s", (aid,))
+            return cur.rowcount > 0
+    target = (ROOT / ref).resolve()
+    try:
+        target.relative_to(IRL_DIR.resolve())
+    except ValueError:
+        return False
+    if not target.exists() or not target.is_file():
+        return False
+    try:
+        target.unlink()
+        return True
+    except Exception:
+        return False
 
 
 def latest_irl_artifact(kind: str) -> Optional[Dict]:

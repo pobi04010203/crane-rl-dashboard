@@ -61,14 +61,18 @@ class PlaySession:
     env internals.
     """
 
-    def __init__(self, scenario_id: str, tier: str, nickname: str, role: str = ""):
+    def __init__(self, scenario_id: str, tier: str, nickname: str, role: str = "",
+                 user: Optional[Dict] = None):
         scen = get_scenario(scenario_id)
         if not scen:
             raise ValueError(f"unknown scenario: {scenario_id}")
+        user = user or {}
         self.session_id: str = uuid.uuid4().hex[:16]
         self.scenario = scen
         self.scenario_id = scenario_id
         self.tier = tier
+        self.user_id = str(user.get("id") or "") or None
+        self.display_name = _safe_nick(user.get("display_name") or nickname)
         self.nickname = _safe_nick(nickname)
         self.role = str(role or "")[:_ROLE_MAX]
         self.started_at = time.time()
@@ -77,6 +81,11 @@ class PlaySession:
         # Undo count for telemetry
         self.undo_count = 0
         self.submitted = False
+        # Events appended during the most recent submit_step call. Used by the
+        # frontend to animate the just-completed step (crane movePath, hoist).
+        # Empty until the first step; cleared on undo/restart so stale frames
+        # don't replay when the session jumps back in history.
+        self._last_step_events: List[Dict] = []
         self.env: CraneSchedulingEnv = self._build_env()
         self._reset_env()
 
@@ -297,6 +306,13 @@ class PlaySession:
                     "max_radius": round(float(out_outcome.get("maxRadius") or env.crane_radius), 2),
                     "auto_setup_x": round(float(out_outcome.get("sx", 0.0)), 2),
                     "auto_setup_y": round(float(out_outcome.get("sy", 0.0)), 2),
+                    # Phase 2 — timing + actual radius so the client can preview
+                    # hard/soft interference *before* the user finalizes a step.
+                    # Mirrors env.risk_counts inputs (liftStart/liftFinish + actual).
+                    "start": round(float(out_outcome.get("start", 0.0)), 2),
+                    "lift_start": round(float(out_outcome.get("liftStart", 0.0)), 2),
+                    "lift_finish": round(float(out_outcome.get("liftFinish", 0.0)), 2),
+                    "actual": round(float(out_outcome.get("actual", 0.0)), 2),
                 })
             out[c.id] = cand_list
         return out
@@ -388,6 +404,14 @@ class PlaySession:
             "raw_counters": self.raw_counters(),
             "site_width": self.env.site_width,
             "site_height": self.env.site_height,
+            # crane_radius is the soft-interference threshold (operating swing
+            # radius). The client uses it to flag soft conflicts in candidate
+            # previews; hard threshold is computed per-candidate from `actual`.
+            "crane_radius": float(self.env.crane_radius),
+            # Events that the most recent submit_step appended. Empty unless
+            # the previous call was a step (start/undo/restart clear this). The
+            # client uses these to animate the just-completed step.
+            "last_step_events": list(self._last_step_events),
         }
 
     # ------------------------------------------------------------------
@@ -414,7 +438,14 @@ class PlaySession:
         # UI ("I clicked L5 but it executed L3?"); we surface a clear error here
         # instead. The auto branch in _execute_step_with_setups uses
         # env.candidate_outcome so the auto setup math is unchanged.
+        prev_event_count = len(self.env.events)
         self._execute_step_with_setups(normalized)
+        # Capture the events that the step just appended so the client can
+        # animate them. _summarize_event() trims the dict to the fields the
+        # animation actually needs (movePath + timing markers + ids).
+        self._last_step_events = [
+            self._summarize_event(e) for e in self.env.events[prev_event_count:]
+        ]
         # Persist the normalized decisions so undo / replay reproduces the
         # exact trajectory (including custom setup positions).
         self.user_steps.append(normalized)
@@ -425,14 +456,46 @@ class PlaySession:
             return self.state()
         self.user_steps.pop()
         self.undo_count += 1
+        # Discard the prior step's animation events — replaying from scratch
+        # would otherwise show frames from a step the user just undid.
+        self._last_step_events = []
         self._replay()
         return self.state()
 
     def restart(self) -> Dict:
         self.user_steps.clear()
         self.undo_count = 0
+        self._last_step_events = []
         self._reset_env()
         return self.state()
+
+    @staticmethod
+    def _summarize_event(e: Dict) -> Dict:
+        """Trim an env event dict to the keys the frontend animation needs.
+        Keeps movePath + the phase timings so the client can interpolate the
+        crane along its actual route (with detours around restricted zones).
+        """
+        path = e.get('movePath') or []
+        return {
+            'craneId': e.get('craneId'),
+            'liftId': e.get('liftId'),
+            'fromX': float(e.get('fromX', 0.0)),
+            'fromY': float(e.get('fromY', 0.0)),
+            'toX': float(e.get('toX', 0.0)),
+            'toY': float(e.get('toY', 0.0)),
+            'liftX': float(e.get('liftX', 0.0)),
+            'liftY': float(e.get('liftY', 0.0)),
+            'movePath': [[float(p[0]), float(p[1])] if isinstance(p, (list, tuple))
+                         else [float(p.get('x', 0.0)), float(p.get('y', 0.0))]
+                         for p in path],
+            'start': float(e.get('start', 0.0)),
+            'travelStart': float(e.get('travelStart', e.get('start', 0.0))),
+            'travelFinish': float(e.get('travelFinish', e.get('start', 0.0))),
+            'setupFinish': float(e.get('setupFinish', e.get('start', 0.0))),
+            'liftStart': float(e.get('liftStart', e.get('start', 0.0))),
+            'liftFinish': float(e.get('liftFinish', e.get('finish', 0.0))),
+            'finish': float(e.get('finish', 0.0)),
+        }
 
     def submit(self, scorer_weights: Optional[Dict] = None) -> Tuple[Dict, str]:
         """Finalize the play: run scorer for the post-hoc snapshot and write
@@ -471,6 +534,8 @@ class PlaySession:
             "meta": {
                 "tier": self.tier,
                 "scenario_id": self.scenario_id,
+                "user_id": self.user_id,
+                "display_name": self.display_name,
                 "nickname": self.nickname,
                 "role": self.role,
                 "started_at": _iso_ts(self.started_at),
@@ -533,16 +598,17 @@ def _save_play(tier: str, scenario_id: str, nickname: str, doc: Dict) -> Path:
     return path
 
 
-def list_plays(scenario_id: Optional[str] = None, tier: Optional[str] = None) -> List[Dict]:
+def list_plays(scenario_id: Optional[str] = None, tier: Optional[str] = None,
+               user_id: Optional[str] = None) -> List[Dict]:
     """Plays listing — delegates to storage so Postgres and file modes share
     the same caller contract."""
-    return _storage.list_plays(scenario_id=scenario_id, tier=tier)
+    return _storage.list_plays(scenario_id=scenario_id, tier=tier, user_id=user_id)
 
 
-def summary_by_scenario(tier: Optional[str] = None) -> List[Dict]:
+def summary_by_scenario(tier: Optional[str] = None, user_id: Optional[str] = None) -> List[Dict]:
     """Leaderboard view — delegates to storage so Postgres + file modes share
     the aggregation logic."""
-    return _storage.summary_by_scenario(tier=tier)
+    return _storage.summary_by_scenario(tier=tier, user_id=user_id)
 
 
 def _histogram(values, bins: int = 10, lo: float = 0, hi: float = 100) -> List[int]:
@@ -561,7 +627,8 @@ def _histogram(values, bins: int = 10, lo: float = 0, hi: float = 100) -> List[i
 
 def save_preference(scenario_id: str, human_play_path: str, ai_baseline: Dict,
                      chosen: str, reason: str = "", nickname: str = "anon",
-                     tier: str = "unknown", role: str = "") -> str:
+                     tier: str = "unknown", role: str = "",
+                     user: Optional[Dict] = None) -> str:
     """Persist an explicit A/B preference label (Phase 5). Returns an opaque
     reference (DB id or relative file path).
 
@@ -570,10 +637,15 @@ def save_preference(scenario_id: str, human_play_path: str, ai_baseline: Dict,
     """
     if chosen not in ("human", "ai", "tie"):
         raise ValueError(f"chosen must be 'human', 'ai', or 'tie' (got {chosen})")
+    user = user or {}
+    display_name = _safe_nick(user.get("display_name") or nickname)
+    user_id = str(user.get("id") or "") or None
     doc = {
         "meta": {
             "tier": tier,
             "scenario_id": scenario_id,
+            "user_id": user_id,
+            "display_name": display_name,
             "nickname": _safe_nick(nickname),
             "role": role,
             "ts": _iso_ts(time.time()),
@@ -586,8 +658,9 @@ def save_preference(scenario_id: str, human_play_path: str, ai_baseline: Dict,
     return _storage.save_preference(doc)
 
 
-def list_preferences(scenario_id: Optional[str] = None, tier: Optional[str] = None) -> List[Dict]:
-    return _storage.list_preferences(scenario_id=scenario_id, tier=tier)
+def list_preferences(scenario_id: Optional[str] = None, tier: Optional[str] = None,
+                     user_id: Optional[str] = None) -> List[Dict]:
+    return _storage.list_preferences(scenario_id=scenario_id, tier=tier, user_id=user_id)
 
 
 def load_play(rel_path: str) -> Optional[Dict]:
@@ -596,16 +669,28 @@ def load_play(rel_path: str) -> Optional[Dict]:
     return _storage.load_play(rel_path)
 
 
+def delete_play(rel_path: str) -> bool:
+    """Delete a single play by opaque ref. Returns True if removed, False if
+    not found / outside the plays sandbox / DB unavailable."""
+    return _storage.delete_play(rel_path)
+
+
 def load_preference(rel_path: str) -> Optional[Dict]:
     """Load a single preference doc by its opaque reference."""
     return _storage.load_preference(rel_path)
 
 
+def delete_preference(rel_path: str) -> bool:
+    """Delete a single explicit-preference doc by opaque ref."""
+    return _storage.delete_preference(rel_path)
+
+
 # ----------------------------------------------------------------------
 # session registry (thread-safe)
 
-def create_session(scenario_id: str, tier: str, nickname: str, role: str = "") -> PlaySession:
-    sess = PlaySession(scenario_id, tier, nickname, role)
+def create_session(scenario_id: str, tier: str, nickname: str, role: str = "",
+                   user: Optional[Dict] = None) -> PlaySession:
+    sess = PlaySession(scenario_id, tier, nickname, role, user=user)
     with _LOCK:
         _SESSIONS[sess.session_id] = sess
     return sess

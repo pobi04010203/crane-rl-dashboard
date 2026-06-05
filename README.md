@@ -62,8 +62,8 @@ npm run serve
 - **750 web hours/month**: 단일 서비스라면 365×24=8760이 안 되므로 한 달 내내 켜진 상태로 두려면 시간이 모자람. idle sleep으로 시간 절약됨.
 - **디스크가 ephemeral**: Render 무료 tier는 persistent disk를 지원하지 않음 → 외부 무료 Postgres에 데이터 저장 (아래 참고).
 
-### 영구 저장 — 외부 무료 Postgres 연결 (필수)
-plays / preferences가 redeploy·sleep 후에도 살아남도록 외부 DB로 연결. `python_mappo/storage.py`가 `DATABASE_URL` 환경변수 유무로 자동 스위치하므로 코드 변경 없음.
+### 영구 저장 — Supabase Auth + Supabase Postgres 연결 (필수)
+회원가입/로그인은 Supabase Auth로 처리하고, 사용자가 제출한 plays / preferences는 같은 Supabase Postgres에 `user_id`와 함께 저장합니다. Render에 아래 환경변수 3개를 설정해야 운영 배포에서 계정별 저장이 유지됩니다.
 
 추천 무료 제공자:
 | 제공자 | 무료 한도 | 특이사항 |
@@ -72,13 +72,31 @@ plays / preferences가 redeploy·sleep 후에도 살아남도록 외부 DB로 �
 | **Neon** (https://neon.tech) | 3 GB, 무기한 | 5분 미사용 시 compute auto-pause (요청 시 resume) |
 
 설정 단계:
-1. 위 둘 중 한 곳에서 가입 후 새 Postgres 프로젝트 생성
-2. 프로젝트 대시보드 → Connection String → `Connection pooling` (Supabase) 또는 `Pooled connection` (Neon) 선택 → URL 복사
+1. Supabase에서 새 프로젝트 생성
+2. Supabase → **Project Settings → API**에서 `Project URL`을 `SUPABASE_URL`, `anon public` key를 `SUPABASE_ANON_KEY`로 복사
+3. Supabase → **Authentication → Providers → Email**에서 Email provider 활성화 + **"Confirm email"** 토글 ON (이메일 인증)
+   - ON: 회원가입 시 Supabase가 확인 메일 발송 → 사용자가 링크 클릭 → `?confirmed=1` 으로 우리 앱에 돌아오면 인증 완료 배너가 표시되고 그 뒤 로그인 가능
+   - OFF: 회원가입 직후 자동 로그인 (개발용)
+4. Supabase → **Authentication → URL Configuration**
+   - `Site URL` = 배포 URL (예: `https://crane-rl-dash.onrender.com`)
+   - `Redirect URLs`에 `https://crane-rl-dash.onrender.com/*` 추가 — 우리 앱이 signup 시 `?redirect_to=https://.../?confirmed=1` 으로 콜백 URL을 함께 보내는데, allowlist에 없으면 Supabase가 무시하고 Site URL로 떨어뜨립니다
+5. Supabase → **Project Settings → Database → Connection string**에서 pooled connection URL 복사
    - 형식: `postgresql://USER:PASS@HOST:PORT/DB?sslmode=require`
-3. Render 서비스의 **Environment** 탭 → **Add Environment Variable** → key `DATABASE_URL`, value 위 URL → **Save Changes** (자동 재배포)
-4. 첫 plays 제출 시 `plays`/`preferences` 테이블 자동 생성 (스키마 마이그레이션 불필요)
+6. Render 서비스의 **Environment** 탭 → 아래 추가 → **Save Changes** (자동 재배포)
+   - `SUPABASE_URL`
+   - `SUPABASE_ANON_KEY`
+   - `DATABASE_URL`
+   - `PUBLIC_BASE_URL` (선택): 확인 메일에 박힐 콜백 URL의 base. 미설정 시 Render가 자동 주입하는 `RENDER_EXTERNAL_URL`을 사용하고, 그것도 없으면 요청 `Host` 헤더로 폴백합니다. 커스텀 도메인을 쓰면 그 도메인을 명시하세요.
 
-DB 연결 안 됐을 때의 동작: `DATABASE_URL` 미설정 또는 빈 문자열이면 기존 파일 저장 방식으로 동작 (로컬 개발과 동일). Render 무료 tier에서 미설정 시 휘발 데이터로 동작.
+이메일 인증을 켰을 때의 동작 요약:
+- 사용자가 가입 폼 제출 → Supabase가 가입 정보를 저장하고 확인 메일 발송 → 응답에 세션 없음 (`needs_email_confirmation: true`) → 우리 UI가 "메일함 확인" 안내 + "확인 메일 다시 보내기" 버튼 표시
+- 사용자가 확인 링크 클릭 → Supabase가 토큰 검증 후 `PUBLIC_BASE_URL/?confirmed=1` 으로 리다이렉트 → 우리 앱이 녹색 배너 "이메일 인증이 완료되었습니다"
+- 사용자가 로그인 → 정상 진입
+- 메일이 안 오거나 만료되면 로그인 시도 시 `email not confirmed` 에러 → 우리 UI가 같은 재발송 버튼을 자동으로 노출 (30초 throttling)
+
+첫 plays / preferences 제출 시 `plays` / `preferences` 테이블이 자동 생성됩니다. 사용자 id는 Supabase Auth의 `auth.users.id`가 저장됩니다.
+
+Supabase Auth 환경변수(`SUPABASE_URL`, `SUPABASE_ANON_KEY`)가 없으면 로컬 개발용 서버 세션 방식으로 동작합니다. `DATABASE_URL`도 없으면 기존 파일 저장 방식으로 동작하므로 Render 무료 tier에서는 redeploy·sleep 후 데이터가 사라질 수 있습니다.
 
 ### 의존성 최소화
 Render 배포용 `requirements.txt` 는 `pyyaml + numpy` 만. PyTorch는 의도적으로 제외 (700MB+ → 무료 tier 메모리 초과). 즉 외부 배포본에서는 AI 모델 로딩/추론 (`/api/plan/run` 의 mappo policy, auto_reward 학습) 이 동작하지 않습니다 — 본 배포본의 목적은 *게임 데이터 수집 + IRL 분석*에 한정.

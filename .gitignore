@@ -14,3 +14,5 @@ human_plays/
 human_preferences/
 irl_priors/
 python_mappo/irl_priors/
+# Local auth fallback store — contains password hashes, never commit
+auth_data/

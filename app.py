@@ -1,8 +1,9 @@
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
+from http.cookies import SimpleCookie
 from collections import deque
 from pathlib import Path
 from typing import Dict, Tuple
-import os, sys, json, time, subprocess, threading, urllib.parse, hmac
+import os, sys, json, time, subprocess, threading, urllib.parse, urllib.request, urllib.error, hmac
 import yaml
 
 ROOT = Path(__file__).resolve().parent
@@ -23,6 +24,27 @@ ALLOWED_STATIC_PATHS = {'/', '/index.html'}
 # so RL runs and stored credentials can't be triggered externally.
 PUBLIC_GAME_MODE = os.environ.get('CRANE_PUBLIC_GAME', '').strip().lower() in ('1', 'true', 'yes', 'on')
 PUBLIC_GAME_PREFIXES = ('/api/game/',)
+PUBLIC_AUTH_PREFIXES = ('/api/auth/',)
+AUTH_COOKIE_NAME = 'crane_auth'
+AUTH_REFRESH_COOKIE_NAME = 'crane_refresh'
+AUTH_COOKIE_MAX_AGE = 60 * 60 * 24 * int(os.environ.get('CRANE_AUTH_SESSION_DAYS', '30') or 30)
+SUPABASE_URL = os.environ.get('SUPABASE_URL', '').strip().rstrip('/')
+SUPABASE_ANON_KEY = os.environ.get('SUPABASE_ANON_KEY', '').strip()
+SUPABASE_AUTH_ENABLED = bool(SUPABASE_URL and SUPABASE_ANON_KEY)
+SUPABASE_AUTH_TIMEOUT = float(os.environ.get('SUPABASE_AUTH_TIMEOUT', '8') or 8)
+# Public-facing base URL used when building the email-confirmation redirect that
+# Supabase embeds in its confirmation message. Without this Supabase falls back
+# to its own Site URL setting, which often sends users back to supabase.io.
+PUBLIC_BASE_URL = (
+    os.environ.get('PUBLIC_BASE_URL', '').strip().rstrip('/')
+    or os.environ.get('RENDER_EXTERNAL_URL', '').strip().rstrip('/')
+)
+# Throttle "확인 메일 다시 보내기" so a single email can't be flooded. The
+# entries are kept in memory — a fresh process restart wipes them, which is
+# fine because Supabase itself rate-limits at the project level too.
+RESEND_COOLDOWN_SECONDS = int(os.environ.get('CRANE_RESEND_COOLDOWN', '30') or 30)
+_resend_cooldown_lock = threading.Lock()
+_resend_cooldown_last: Dict[str, float] = {}
 
 
 def _host_name(host_header: str) -> str:
@@ -41,13 +63,210 @@ def _is_loopback_client(addr) -> bool:
     host = addr[0] if addr else ''
     return _is_loopback_name(str(host).lower())
 
-def _send_json(handler, obj, status=200):
+def _send_json(handler, obj, status=200, extra_headers=None):
     data = json.dumps(obj, ensure_ascii=False, indent=2).encode('utf-8')
     handler.send_response(status)
     handler.send_header('Content-Type', 'application/json; charset=utf-8')
     handler.send_header('Content-Length', str(len(data)))
+    for headers in (getattr(handler, '_pending_extra_headers', None), extra_headers):
+        for k, v in (headers or {}).items():
+            if isinstance(v, (list, tuple)):
+                for item in v:
+                    handler.send_header(k, str(item))
+            else:
+                handler.send_header(k, str(v))
+    handler._pending_extra_headers = {}
     handler.end_headers()
     handler.wfile.write(data)
+
+
+class SupabaseAuthError(ValueError):
+    def __init__(self, message: str, status: int = 400):
+        super().__init__(message)
+        self.status = status
+
+
+def _supabase_error_message(data):
+    if isinstance(data, dict):
+        msg = (
+            data.get('msg')
+            or data.get('message')
+            or data.get('error_description')
+            or data.get('error')
+        )
+    else:
+        msg = str(data or '')
+    msg = str(msg or 'Supabase Auth request failed').strip()
+    lower = msg.lower()
+    if 'invalid login credentials' in lower or 'invalid credentials' in lower:
+        return '이메일 또는 비밀번호가 올바르지 않습니다.'
+    if 'email not confirmed' in lower or 'email_not_confirmed' in lower:
+        return '가입 확인 메일을 먼저 확인한 뒤 로그인하세요.'
+    if 'already registered' in lower or 'already exists' in lower or 'user already' in lower:
+        return '이미 가입된 이메일입니다. 로그인해 주세요.'
+    if 'valid email' in lower or 'invalid email' in lower:
+        return '올바른 이메일 주소를 입력하세요.'
+    if 'password' in lower and ('six' in lower or '6' in lower or 'short' in lower):
+        return '비밀번호는 6자 이상이어야 합니다.'
+    return msg
+
+
+def _supabase_public_user(user):
+    if not isinstance(user, dict) or not user.get('id'):
+        return None
+    meta = user.get('user_metadata') or user.get('raw_user_meta_data') or {}
+    email = user.get('email') or ''
+    display_name = (
+        meta.get('display_name')
+        or meta.get('displayName')
+        or meta.get('nickname')
+        or meta.get('name')
+        or (email.split('@', 1)[0] if email else 'user')
+    )
+    role = str(meta.get('role') or '')[:160]
+    # Surface structured role fields (role_kind / role_grade / role_years).
+    # Prefer values already stored in user_metadata; fall back to parsing the
+    # composed role string when older accounts predate the structured fields.
+    role_kind  = meta.get('role_kind')
+    role_grade = meta.get('role_grade')
+    role_years = meta.get('role_years')
+    if role_kind is None and role_grade is None and role_years is None and role:
+        try:
+            from python_mappo.storage import _parse_role
+            role_kind, role_grade, role_years = _parse_role(role)
+        except Exception:
+            pass
+    return {
+        'id': str(user.get('id')),
+        'email': email,
+        'display_name': str(display_name or 'user')[:80],
+        'role': role,
+        'role_kind': role_kind,
+        'role_grade': role_grade,
+        'role_years': role_years,
+        'created_at': user.get('created_at'),
+        'auth_provider': 'supabase',
+    }
+
+
+def _supabase_auth_request(path, method='POST', payload=None, access_token=None):
+    if not SUPABASE_AUTH_ENABLED:
+        raise SupabaseAuthError('SUPABASE_URL과 SUPABASE_ANON_KEY가 설정되지 않았습니다.', 500)
+    body = None
+    headers = {
+        'apikey': SUPABASE_ANON_KEY,
+        'Authorization': f"Bearer {access_token or SUPABASE_ANON_KEY}",
+        'Accept': 'application/json',
+    }
+    if payload is not None:
+        body = json.dumps(payload).encode('utf-8')
+        headers['Content-Type'] = 'application/json'
+    req = urllib.request.Request(
+        f'{SUPABASE_URL}/auth/v1{path}',
+        data=body,
+        headers=headers,
+        method=method,
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=SUPABASE_AUTH_TIMEOUT) as res:
+            raw = res.read().decode('utf-8')
+            return json.loads(raw) if raw else {}
+    except urllib.error.HTTPError as e:
+        raw = e.read().decode('utf-8', 'replace')
+        try:
+            parsed = json.loads(raw) if raw else {}
+        except Exception:
+            parsed = raw
+        raise SupabaseAuthError(_supabase_error_message(parsed), e.code)
+    except urllib.error.URLError as e:
+        raise SupabaseAuthError(f'Supabase Auth 연결 실패: {e.reason}', 502)
+
+
+def _supabase_session_payload(data):
+    session = data.get('session') if isinstance(data, dict) else None
+    if not isinstance(session, dict):
+        session = data if isinstance(data, dict) else {}
+    user = data.get('user') if isinstance(data, dict) else None
+    if not isinstance(user, dict):
+        user = session.get('user') if isinstance(session, dict) else None
+    access_token = session.get('access_token') if isinstance(session, dict) else None
+    refresh_token = session.get('refresh_token') if isinstance(session, dict) else None
+    try:
+        expires_in = int(session.get('expires_in') or 3600)
+    except Exception:
+        expires_in = 3600
+    return {
+        'access_token': access_token,
+        'refresh_token': refresh_token,
+        'expires_in': max(60, expires_in),
+        'user': _supabase_public_user(user),
+    }
+
+
+def _supabase_signup(email, password, display_name='', role='', email_redirect_to=None,
+                     role_kind=None, role_grade=None, role_years=None):
+    path = '/signup'
+    if email_redirect_to:
+        path += '?redirect_to=' + urllib.parse.quote(email_redirect_to, safe='')
+    # Parse server-side when the client didn't already split the role so the
+    # Supabase auth.users.raw_user_meta_data row carries the structured fields
+    # too (lets analysts run `WHERE raw_user_meta_data->>'role_kind' = 'expert'`).
+    if role and role_kind is None and role_grade is None and role_years is None:
+        try:
+            from python_mappo.storage import _parse_role
+            role_kind, role_grade, role_years = _parse_role(role)
+        except Exception:
+            pass
+    data = _supabase_auth_request(path, payload={
+        'email': email,
+        'password': password,
+        'data': {
+            'display_name': display_name,
+            'role': role,
+            'role_kind': role_kind,
+            'role_grade': role_grade,
+            'role_years': role_years,
+        },
+    })
+    result = _supabase_session_payload(data)
+    if not result.get('user') and isinstance(data, dict):
+        # GoTrue / Supabase variants: confirm-required signups sometimes return
+        # the bare user record at the top level (no 'user' or 'session' nesting),
+        # which _supabase_session_payload can't see.
+        result['user'] = _supabase_public_user(data.get('user') or data)
+    result['needs_email_confirmation'] = not bool(result.get('access_token'))
+    return result
+
+
+def _supabase_resend_signup(email, email_redirect_to=None):
+    """Re-send the signup confirmation email via GoTrue's /resend endpoint."""
+    path = '/resend'
+    if email_redirect_to:
+        path += '?redirect_to=' + urllib.parse.quote(email_redirect_to, safe='')
+    return _supabase_auth_request(path, payload={'type': 'signup', 'email': email})
+
+
+def _supabase_login(email, password):
+    return _supabase_session_payload(_supabase_auth_request(
+        '/token?grant_type=password',
+        payload={'email': email, 'password': password},
+    ))
+
+
+def _supabase_refresh(refresh_token):
+    return _supabase_session_payload(_supabase_auth_request(
+        '/token?grant_type=refresh_token',
+        payload={'refresh_token': refresh_token},
+    ))
+
+
+def _supabase_get_user(access_token):
+    data = _supabase_auth_request('/user', method='GET', access_token=access_token)
+    return _supabase_public_user(data.get('user') if isinstance(data, dict) and 'user' in data else data)
+
+
+def _supabase_logout(access_token):
+    return _supabase_auth_request('/logout', method='POST', payload={}, access_token=access_token)
 
 def _read_yaml(path):
     with open(path, 'r', encoding='utf-8') as f:
@@ -501,12 +720,113 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header('Cache-Control', 'no-store')
         super().end_headers()
 
+    def _auth_cookie_secure(self):
+        forced = os.environ.get('CRANE_AUTH_COOKIE_SECURE', '').strip().lower()
+        if forced in ('1', 'true', 'yes', 'on'):
+            return True
+        proto = self.headers.get('X-Forwarded-Proto', '').split(',', 1)[0].strip().lower()
+        return proto == 'https'
+
+    def _auth_cookie_header(self, token: str, max_age: int = AUTH_COOKIE_MAX_AGE, name: str = AUTH_COOKIE_NAME):
+        value = urllib.parse.quote(token or '', safe='')
+        parts = [
+            f'{name}={value}',
+            'Path=/',
+            f'Max-Age={int(max_age)}',
+            'HttpOnly',
+            'SameSite=Lax',
+        ]
+        if self._auth_cookie_secure():
+            parts.append('Secure')
+        return '; '.join(parts)
+
+    def _auth_cookie_token(self, name: str = AUTH_COOKIE_NAME):
+        raw = self.headers.get('Cookie', '')
+        if not raw:
+            return ''
+        try:
+            jar = SimpleCookie()
+            jar.load(raw)
+            morsel = jar.get(name)
+            return urllib.parse.unquote(morsel.value) if morsel else ''
+        except Exception:
+            return ''
+
+    def _auth_clear_cookie_headers(self):
+        return [
+            self._auth_cookie_header('', max_age=0, name=AUTH_COOKIE_NAME),
+            self._auth_cookie_header('', max_age=0, name=AUTH_REFRESH_COOKIE_NAME),
+        ]
+
+    def _auth_session_cookie_headers(self, session):
+        headers = []
+        access_token = (session or {}).get('access_token')
+        refresh_token = (session or {}).get('refresh_token')
+        if access_token:
+            headers.append(self._auth_cookie_header(
+                access_token,
+                max_age=min(AUTH_COOKIE_MAX_AGE, int((session or {}).get('expires_in') or 3600)),
+                name=AUTH_COOKIE_NAME,
+            ))
+        if refresh_token:
+            headers.append(self._auth_cookie_header(
+                refresh_token,
+                max_age=AUTH_COOKIE_MAX_AGE,
+                name=AUTH_REFRESH_COOKIE_NAME,
+            ))
+        return headers
+
+    def _queue_set_cookies(self, cookies):
+        if not cookies:
+            return
+        pending = getattr(self, '_pending_extra_headers', {}) or {}
+        existing = pending.get('Set-Cookie') or []
+        if isinstance(existing, str):
+            existing = [existing]
+        pending['Set-Cookie'] = existing + list(cookies)
+        self._pending_extra_headers = pending
+
+    def _current_user(self):
+        if hasattr(self, '_current_user_cache'):
+            return self._current_user_cache
+        token = self._auth_cookie_token()
+        user = None
+        if SUPABASE_AUTH_ENABLED:
+            if token:
+                try:
+                    user = _supabase_get_user(token)
+                except SupabaseAuthError:
+                    user = None
+            if not user:
+                refresh_token = self._auth_cookie_token(AUTH_REFRESH_COOKIE_NAME)
+                if refresh_token:
+                    try:
+                        session = _supabase_refresh(refresh_token)
+                        user = session.get('user')
+                        self._queue_set_cookies(self._auth_session_cookie_headers(session))
+                    except SupabaseAuthError:
+                        user = None
+        elif token:
+            from python_mappo.storage import load_auth_session
+            user = load_auth_session(token)
+        self._current_user_cache = user
+        return user
+
+    def _require_game_user(self):
+        user = self._current_user()
+        if user:
+            return user
+        _send_json(self, {'ok': False, 'message': '로그인이 필요합니다.'}, 401)
+        return None
+
     def _require_api_access(self):
+        path = urllib.parse.urlparse(self.path).path
+        if any(path.startswith(p) for p in PUBLIC_AUTH_PREFIXES):
+            return True
         # Public-game mode: /api/game/* bypasses auth so external players can
         # submit plays without a token. Everything else still goes through
         # the token / loopback gate.
         if PUBLIC_GAME_MODE:
-            path = urllib.parse.urlparse(self.path).path
             if any(path.startswith(p) for p in PUBLIC_GAME_PREFIXES):
                 return True
         if DASHBOARD_TOKEN:
@@ -532,6 +852,8 @@ class Handler(SimpleHTTPRequestHandler):
         parsed = urllib.parse.urlparse(self.path)
         if parsed.path.startswith('/api/') and not self._require_api_access():
             return
+        if parsed.path == '/api/auth/me':
+            return self._handle_auth_me()
         if parsed.path == '/api/config':
             cfg = _read_yaml(ROOT/'python_mappo'/'config.yaml')
             return _send_json(self, cfg)
@@ -581,16 +903,87 @@ class Handler(SimpleHTTPRequestHandler):
             return self._handle_game_auto_reward_runs(parsed)
         if parsed.path == '/api/game/irl/list':
             return self._handle_game_irl_list(parsed)
+        if parsed.path == '/api/game/irl':
+            return self._handle_game_irl_artifact_get(parsed)
+        if parsed.path == '/api/game/preferences':
+            return self._handle_game_preferences_get(parsed)
         if parsed.path in ALLOWED_STATIC_PATHS:
             return super().do_GET()
         if parsed.path.startswith('/api/'):
             return _send_json(self, {'ok': False, 'message': 'unknown endpoint'}, 404)
         return _send_json(self, {'ok': False, 'message': 'static file access is restricted'}, 403)
 
+    def do_DELETE(self):
+        parsed = urllib.parse.urlparse(self.path)
+        if parsed.path.startswith('/api/') and not self._require_api_access():
+            return
+        if parsed.path == '/api/game/plays':
+            return self._handle_game_play_delete(parsed)
+        if parsed.path == '/api/game/preferences':
+            return self._handle_game_preference_delete(parsed)
+        if parsed.path == '/api/game/irl':
+            return self._handle_game_irl_artifact_delete(parsed)
+        if parsed.path.startswith('/api/'):
+            return _send_json(self, {'ok': False, 'message': 'unknown endpoint'}, 404)
+        return _send_json(self, {'ok': False, 'message': 'not found'}, 404)
+
+    def _is_admin_request(self):
+        if not PUBLIC_GAME_MODE:
+            return True
+        if DASHBOARD_TOKEN:
+            supplied = self.headers.get('X-Crane-Token', '') or ''
+            auth = self.headers.get('Authorization', '')
+            if not supplied and auth.lower().startswith('bearer '):
+                supplied = auth[7:].strip()
+            if supplied and hmac.compare_digest(supplied, DASHBOARD_TOKEN):
+                return True
+        host = _host_name(self.headers.get('Host', ''))
+        if (not host or _is_loopback_name(host)) and _is_loopback_client(self.client_address):
+            return True
+        return False
+
+    def _require_admin_access(self, message='관리자 권한이 필요합니다 (admin token 또는 loopback).'):
+        if self._is_admin_request():
+            return True
+        _send_json(self, {'ok': False, 'message': message}, 401)
+        return False
+
+    def _require_admin_for_destructive(self):
+        """In PUBLIC_GAME_MODE, /api/game/* bypasses auth so external players can
+        submit plays without a token. Destructive endpoints (DELETE) must still
+        require an admin path (loopback or matching token); otherwise refuse.
+        Returns True if the caller is allowed; sends a 401 + False otherwise."""
+        if self._is_admin_request():
+            return True
+        _send_json(self, {'ok': False, 'message': '관리자 권한이 필요합니다 (admin token 또는 loopback).'}, 401)
+        return False
+
+    def _require_doc_owner_or_admin(self, doc, label='document'):
+        if self._is_admin_request():
+            return True
+        user = self._current_user()
+        if not user:
+            _send_json(self, {'ok': False, 'message': '로그인이 필요합니다.'}, 401)
+            return False
+        meta = (doc or {}).get('meta') or {}
+        owner_id = str(meta.get('user_id') or '')
+        if owner_id and owner_id == str(user.get('id') or ''):
+            return True
+        _send_json(self, {'ok': False, 'message': f'다른 사용자의 {label}입니다.'}, 403)
+        return False
+
     def do_POST(self):
         global LATEST_JOB_ID
         if self.path.startswith('/api/') and not self._require_api_access():
             return
+        if self.path == '/api/auth/signup':
+            return self._handle_auth_signup()
+        if self.path == '/api/auth/login':
+            return self._handle_auth_login()
+        if self.path == '/api/auth/logout':
+            return self._handle_auth_logout()
+        if self.path == '/api/auth/resend':
+            return self._handle_auth_resend()
         if self.path == '/api/plan/run':
             return self._handle_plan_run()
         if self.path == '/api/score-schedule':
@@ -1081,6 +1474,173 @@ class Handler(SimpleHTTPRequestHandler):
         except Exception:
             return None
 
+    def _handle_auth_me(self):
+        try:
+            user = self._current_user()
+            return _send_json(self, {
+                'ok': True,
+                'user': user,
+                'supabase_enabled': SUPABASE_AUTH_ENABLED,
+                'auth_provider': 'supabase' if SUPABASE_AUTH_ENABLED else 'local',
+            })
+        except Exception as e:
+            return _send_json(self, {'ok': False, 'message': str(e)}, 500)
+
+    def _request_base_url(self):
+        """Derive a public-facing base URL for email-confirmation redirects.
+        Order: PUBLIC_BASE_URL/RENDER_EXTERNAL_URL env → https://Host header.
+        Returns None when only a loopback host is available — Supabase rejects
+        loopback URLs from its allowlist and falls back to its Site URL setting."""
+        if PUBLIC_BASE_URL:
+            return PUBLIC_BASE_URL
+        host = (self.headers.get('Host') or '').strip()
+        if not host:
+            return None
+        name = _host_name(host)
+        if _is_loopback_name(name):
+            return None
+        proto = (self.headers.get('X-Forwarded-Proto') or '').split(',')[0].strip().lower()
+        if proto not in ('http', 'https'):
+            proto = 'https'
+        return f'{proto}://{host}'
+
+    def _email_confirm_redirect(self):
+        base = self._request_base_url()
+        return f'{base}/?confirmed=1' if base else None
+
+    def _handle_auth_signup(self):
+        try:
+            payload = self._read_json_payload()
+            if payload is None:
+                return _send_json(self, {'ok': False, 'message': 'invalid JSON'}, 400)
+            email = payload.get('email') or ''
+            password = payload.get('password') or ''
+            display_name = payload.get('display_name') or payload.get('displayName') or payload.get('nickname') or ''
+            role = payload.get('role') or ''
+            role_kind  = (payload.get('role_kind')  or None) or None
+            role_grade = (payload.get('role_grade') or None) or None
+            role_years_raw = payload.get('role_years')
+            try:
+                role_years = int(role_years_raw) if role_years_raw not in (None, '') else None
+            except (TypeError, ValueError):
+                role_years = None
+            if SUPABASE_AUTH_ENABLED:
+                session = _supabase_signup(
+                    email, password,
+                    display_name=display_name,
+                    role=role,
+                    email_redirect_to=self._email_confirm_redirect(),
+                    role_kind=role_kind,
+                    role_grade=role_grade,
+                    role_years=role_years,
+                )
+                headers = self._auth_session_cookie_headers(session)
+                return _send_json(
+                    self,
+                    {
+                        'ok': True,
+                        'user': session.get('user'),
+                        'needs_email_confirmation': bool(session.get('needs_email_confirmation')),
+                        'auth_provider': 'supabase',
+                    },
+                    extra_headers={'Set-Cookie': headers} if headers else None,
+                )
+            from python_mappo.storage import create_auth_session, create_user
+            user = create_user(email, password, display_name=display_name, role=role)
+            token = create_auth_session(user['id'])
+            return _send_json(
+                self,
+                {'ok': True, 'user': user, 'auth_provider': 'local'},
+                extra_headers={'Set-Cookie': self._auth_cookie_header(token)},
+            )
+        except SupabaseAuthError as e:
+            return _send_json(self, {'ok': False, 'message': str(e)}, e.status)
+        except ValueError as e:
+            return _send_json(self, {'ok': False, 'message': str(e)}, 400)
+        except Exception as e:
+            return _send_json(self, {'ok': False, 'message': str(e)}, 500)
+
+    def _handle_auth_login(self):
+        try:
+            payload = self._read_json_payload()
+            if payload is None:
+                return _send_json(self, {'ok': False, 'message': 'invalid JSON'}, 400)
+            if SUPABASE_AUTH_ENABLED:
+                session = _supabase_login(payload.get('email') or '', payload.get('password') or '')
+                if not session.get('user') or not session.get('access_token'):
+                    return _send_json(self, {'ok': False, 'message': '이메일 또는 비밀번호가 올바르지 않습니다.'}, 401)
+                return _send_json(
+                    self,
+                    {'ok': True, 'user': session.get('user'), 'auth_provider': 'supabase'},
+                    extra_headers={'Set-Cookie': self._auth_session_cookie_headers(session)},
+                )
+            from python_mappo.storage import authenticate_user, create_auth_session
+            user = authenticate_user(payload.get('email') or '', payload.get('password') or '')
+            if not user:
+                return _send_json(self, {'ok': False, 'message': '이메일 또는 비밀번호가 올바르지 않습니다.'}, 401)
+            token = create_auth_session(user['id'])
+            return _send_json(
+                self,
+                {'ok': True, 'user': user, 'auth_provider': 'local'},
+                extra_headers={'Set-Cookie': self._auth_cookie_header(token)},
+            )
+        except SupabaseAuthError as e:
+            return _send_json(self, {'ok': False, 'message': str(e)}, e.status)
+        except ValueError as e:
+            return _send_json(self, {'ok': False, 'message': str(e)}, 400)
+        except Exception as e:
+            return _send_json(self, {'ok': False, 'message': str(e)}, 500)
+
+    def _handle_auth_logout(self):
+        try:
+            token = self._auth_cookie_token()
+            if SUPABASE_AUTH_ENABLED:
+                if token:
+                    try:
+                        _supabase_logout(token)
+                    except SupabaseAuthError:
+                        pass
+            elif token:
+                from python_mappo.storage import delete_auth_session
+                delete_auth_session(token)
+            return _send_json(self, {'ok': True}, extra_headers={'Set-Cookie': self._auth_clear_cookie_headers()})
+        except Exception as e:
+            return _send_json(self, {'ok': False, 'message': str(e)}, 500)
+
+    def _handle_auth_resend(self):
+        try:
+            payload = self._read_json_payload()
+            if payload is None:
+                return _send_json(self, {'ok': False, 'message': 'invalid JSON'}, 400)
+            email = str(payload.get('email') or '').strip().lower()
+            if not email or '@' not in email:
+                return _send_json(self, {'ok': False, 'message': '이메일을 입력하세요.'}, 400)
+            if not SUPABASE_AUTH_ENABLED:
+                return _send_json(self, {
+                    'ok': False,
+                    'message': '이 배포는 Supabase Auth가 활성화되어 있지 않아 확인 메일 재발송이 불가능합니다.',
+                }, 400)
+            key = f'resend:{email}'
+            now = time.time()
+            with _resend_cooldown_lock:
+                last = _resend_cooldown_last.get(key, 0.0)
+                wait = int(RESEND_COOLDOWN_SECONDS - (now - last))
+                if wait > 0:
+                    return _send_json(self, {
+                        'ok': False,
+                        'message': f'잠시 후 다시 시도하세요. ({wait}초 남음)',
+                    }, 429)
+                _resend_cooldown_last[key] = now
+            _supabase_resend_signup(email, email_redirect_to=self._email_confirm_redirect())
+            return _send_json(self, {
+                'ok': True,
+                'message': '확인 메일을 다시 보냈습니다. 메일함(스팸함 포함)을 확인하세요.',
+            })
+        except SupabaseAuthError as e:
+            return _send_json(self, {'ok': False, 'message': str(e)}, e.status)
+        except Exception as e:
+            return _send_json(self, {'ok': False, 'message': str(e)}, 500)
+
     def _handle_game_scenarios(self, parsed):
         try:
             from python_mappo.scenarios import list_scenarios, get_scenario
@@ -1105,15 +1665,118 @@ class Handler(SimpleHTTPRequestHandler):
                 doc = load_play(path)
                 if doc is None:
                     return _send_json(self, {'ok': False, 'message': 'play not found'}, 404)
+                if not self._require_doc_owner_or_admin(doc, 'play'):
+                    return
                 return _send_json(self, {'ok': True, 'play': doc})
             scenario_id = qs.get('scenario', [None])[0] or None
             tier = qs.get('tier', [None])[0] or None
-            plays = list_plays(scenario_id=scenario_id, tier=tier)
+            mine = (qs.get('mine', [''])[0] or '').strip().lower() in ('1', 'true', 'yes', 'on')
+            user_id = None
+            if mine:
+                user = self._require_game_user()
+                if not user:
+                    return
+                user_id = user['id']
+            plays = list_plays(scenario_id=scenario_id, tier=tier, user_id=user_id)
             return _send_json(self, {'ok': True, 'plays': plays, 'count': len(plays)})
         except Exception as e:
             return _send_json(self, {'ok': False, 'message': str(e)}, 500)
 
+    def _handle_game_play_delete(self, parsed):
+        if not self._require_admin_for_destructive():
+            return
+        try:
+            from python_mappo.human_play import delete_play
+            qs = urllib.parse.parse_qs(parsed.query)
+            path = qs.get('path', [None])[0]
+            if not path:
+                return _send_json(self, {'ok': False, 'message': 'path query param required'}, 400)
+            ok = delete_play(path)
+            if not ok:
+                return _send_json(self, {'ok': False, 'message': 'play not found or could not be deleted'}, 404)
+            return _send_json(self, {'ok': True, 'path': path})
+        except Exception as e:
+            return _send_json(self, {'ok': False, 'message': str(e)}, 500)
+
+    def _handle_game_preferences_get(self, parsed):
+        try:
+            from python_mappo.human_play import list_preferences, load_preference
+            qs = urllib.parse.parse_qs(parsed.query)
+            path = qs.get('path', [None])[0]
+            if path:
+                doc = load_preference(path)
+                if doc is None:
+                    return _send_json(self, {'ok': False, 'message': 'preference not found'}, 404)
+                if not self._require_doc_owner_or_admin(doc, 'preference'):
+                    return
+                return _send_json(self, {'ok': True, 'preference': doc})
+            scenario_id = qs.get('scenario', [None])[0] or None
+            tier = qs.get('tier', [None])[0] or None
+            mine = (qs.get('mine', [''])[0] or '').strip().lower() in ('1', 'true', 'yes', 'on')
+            user_id = None
+            if mine:
+                user = self._require_game_user()
+                if not user:
+                    return
+                user_id = user['id']
+            elif not self._require_admin_access():
+                return
+            prefs = list_preferences(scenario_id=scenario_id, tier=tier, user_id=user_id)
+            return _send_json(self, {'ok': True, 'preferences': prefs, 'count': len(prefs)})
+        except Exception as e:
+            return _send_json(self, {'ok': False, 'message': str(e)}, 500)
+
+    def _handle_game_preference_delete(self, parsed):
+        if not self._require_admin_for_destructive():
+            return
+        try:
+            from python_mappo.human_play import delete_preference
+            qs = urllib.parse.parse_qs(parsed.query)
+            path = qs.get('path', [None])[0]
+            if not path:
+                return _send_json(self, {'ok': False, 'message': 'path query param required'}, 400)
+            ok = delete_preference(path)
+            if not ok:
+                return _send_json(self, {'ok': False, 'message': 'preference not found or could not be deleted'}, 404)
+            return _send_json(self, {'ok': True, 'path': path})
+        except Exception as e:
+            return _send_json(self, {'ok': False, 'message': str(e)}, 500)
+
+    def _handle_game_irl_artifact_get(self, parsed):
+        if not self._require_admin_access():
+            return
+        try:
+            from python_mappo.storage import load_irl_artifact
+            qs = urllib.parse.parse_qs(parsed.query)
+            path = qs.get('path', [None])[0]
+            if not path:
+                return _send_json(self, {'ok': False, 'message': 'path query param required'}, 400)
+            doc = load_irl_artifact(path)
+            if doc is None:
+                return _send_json(self, {'ok': False, 'message': 'irl artifact not found'}, 404)
+            return _send_json(self, {'ok': True, 'artifact': doc, 'path': path})
+        except Exception as e:
+            return _send_json(self, {'ok': False, 'message': str(e)}, 500)
+
+    def _handle_game_irl_artifact_delete(self, parsed):
+        if not self._require_admin_for_destructive():
+            return
+        try:
+            from python_mappo.storage import delete_irl_artifact
+            qs = urllib.parse.parse_qs(parsed.query)
+            path = qs.get('path', [None])[0]
+            if not path:
+                return _send_json(self, {'ok': False, 'message': 'path query param required'}, 400)
+            ok = delete_irl_artifact(path)
+            if not ok:
+                return _send_json(self, {'ok': False, 'message': 'artifact not found or could not be deleted'}, 404)
+            return _send_json(self, {'ok': True, 'path': path})
+        except Exception as e:
+            return _send_json(self, {'ok': False, 'message': str(e)}, 500)
+
     def _handle_game_irl_latest(self, parsed):
+        if not self._require_admin_access():
+            return
         try:
             from python_mappo.storage import latest_irl_artifact, IRL_KIND_PRIOR
             entry = latest_irl_artifact(IRL_KIND_PRIOR)
@@ -1131,6 +1794,8 @@ class Handler(SimpleHTTPRequestHandler):
         """Cross-validation report: rescore an auto_reward run under IRL
         weights and compare against DEFAULT_WEIGHTS. Read-only — no training,
         no auto_reward_opt invocation."""
+        if not self._require_admin_access():
+            return
         try:
             from python_mappo.cross_validate_irl import cross_validate, _load_irl_weights_from_doc
             from python_mappo.storage import load_irl_artifact, save_irl_artifact, IRL_KIND_CROSS_VALIDATE
@@ -1173,6 +1838,8 @@ class Handler(SimpleHTTPRequestHandler):
     def _handle_game_auto_reward_runs(self, parsed):
         """List auto_reward_runs subdirs so the cross-validation panel can
         present a dropdown of available runs."""
+        if not self._require_admin_access():
+            return
         try:
             ar_root = ROOT / 'python_mappo' / 'auto_reward_runs'
             if not ar_root.exists():
@@ -1195,6 +1862,8 @@ class Handler(SimpleHTTPRequestHandler):
 
     def _handle_game_irl_list(self, parsed):
         """List IRL prior artifacts (storage-routed: Postgres or file)."""
+        if not self._require_admin_access():
+            return
         try:
             from python_mappo.storage import list_irl_artifacts, IRL_KIND_PRIOR
             priors = list_irl_artifacts(kind=IRL_KIND_PRIOR)
@@ -1205,6 +1874,8 @@ class Handler(SimpleHTTPRequestHandler):
     def _handle_game_irl_ab_report(self, parsed):
         """Return either the latest ab_report or a freshly computed comparison
         between two auto_reward_runs subdirs (?baseline=...&with_prior=...)."""
+        if not self._require_admin_access():
+            return
         try:
             from python_mappo.compare_irl_runs import compare
             from python_mappo.storage import latest_irl_artifact, save_irl_artifact, IRL_KIND_AB_REPORT
@@ -1289,14 +1960,17 @@ class Handler(SimpleHTTPRequestHandler):
     def _handle_game_preference_submit(self):
         try:
             from python_mappo.human_play import save_preference
+            user = self._require_game_user()
+            if not user:
+                return
             payload = self._read_json_payload() or {}
             chosen = payload.get('chosen')
             scenario_id = payload.get('scenario_id')
             human_play_path = payload.get('human_play_path')
             ai_baseline = payload.get('ai_baseline') or {}
             tier = payload.get('tier') or 'general'
-            nickname = payload.get('nickname') or 'anon'
-            role = payload.get('role') or ''
+            nickname = user.get('display_name') or payload.get('nickname') or 'anon'
+            role = payload.get('role') or user.get('role') or ''
             reason = payload.get('reason') or ''
             if chosen not in ('human', 'ai', 'tie'):
                 return _send_json(self, {'ok': False, 'message': "chosen must be 'human', 'ai', or 'tie'"}, 400)
@@ -1304,7 +1978,8 @@ class Handler(SimpleHTTPRequestHandler):
                 return _send_json(self, {'ok': False, 'message': 'scenario_id, human_play_path, ai_baseline required'}, 400)
             ref = save_preference(scenario_id, human_play_path, ai_baseline,
                                     chosen=chosen, reason=reason,
-                                    nickname=nickname, tier=tier, role=role)
+                                    nickname=nickname, tier=tier, role=role,
+                                    user=user)
             return _send_json(self, {'ok': True, 'path': ref})
         except ValueError as e:
             return _send_json(self, {'ok': False, 'message': str(e)}, 400)
@@ -1312,6 +1987,8 @@ class Handler(SimpleHTTPRequestHandler):
             return _send_json(self, {'ok': False, 'message': str(e)}, 500)
 
     def _handle_game_irl_run(self):
+        if not self._require_admin_access():
+            return
         try:
             from python_mappo.irl_from_plays import run_irl, PLAYS_DIR as IRL_PLAYS_DIR
             from python_mappo.human_play import PLAYS_DIR
@@ -1352,7 +2029,14 @@ class Handler(SimpleHTTPRequestHandler):
             from python_mappo.human_play import summary_by_scenario
             qs = urllib.parse.parse_qs(parsed.query)
             tier = qs.get('tier', [None])[0] or None
-            entries = summary_by_scenario(tier=tier)
+            mine = (qs.get('mine', [''])[0] or '').strip().lower() in ('1', 'true', 'yes', 'on')
+            user_id = None
+            if mine:
+                user = self._require_game_user()
+                if not user:
+                    return
+                user_id = user['id']
+            entries = summary_by_scenario(tier=tier, user_id=user_id)
             return _send_json(self, {'ok': True, 'leaderboard': entries})
         except Exception as e:
             return _send_json(self, {'ok': False, 'message': str(e)}, 500)
@@ -1360,18 +2044,21 @@ class Handler(SimpleHTTPRequestHandler):
     def _handle_game_session_start(self):
         try:
             from python_mappo.human_play import create_session
+            user = self._require_game_user()
+            if not user:
+                return
             payload = self._read_json_payload()
             if payload is None:
                 return _send_json(self, {'ok': False, 'message': 'invalid JSON'}, 400)
             scenario_id = payload.get('scenario_id') or payload.get('scenarioId')
             tier = payload.get('tier') or 'general'
-            nickname = payload.get('nickname') or 'anon'
-            role = payload.get('role') or ''
+            nickname = user.get('display_name') or payload.get('nickname') or 'anon'
+            role = payload.get('role') or user.get('role') or ''
             if not scenario_id:
                 return _send_json(self, {'ok': False, 'message': 'scenario_id required'}, 400)
             if tier not in ('general', 'expert'):
                 return _send_json(self, {'ok': False, 'message': 'tier must be general or expert'}, 400)
-            sess = create_session(scenario_id, tier, nickname, role)
+            sess = create_session(scenario_id, tier, nickname, role, user=user)
             return _send_json(self, {'ok': True, 'state': sess.state(), 'scenario': sess.scenario})
         except ValueError as e:
             return _send_json(self, {'ok': False, 'message': str(e)}, 400)
@@ -1380,6 +2067,9 @@ class Handler(SimpleHTTPRequestHandler):
 
     def _resolve_session(self, payload):
         from python_mappo.human_play import get_session
+        user = self._current_user()
+        if not user:
+            return None, ('로그인이 필요합니다.', 401)
         if payload is None:
             return None, ('invalid JSON', 400)
         sid = payload.get('session_id') or payload.get('sessionId')
@@ -1388,6 +2078,8 @@ class Handler(SimpleHTTPRequestHandler):
         sess = get_session(sid)
         if not sess:
             return None, ('session not found (재시작이 필요할 수 있음)', 404)
+        if getattr(sess, 'user_id', None) and str(sess.user_id) != str(user.get('id')):
+            return None, ('다른 사용자의 세션입니다.', 403)
         return sess, None
 
     def _handle_game_session_step(self):
@@ -1462,11 +2154,10 @@ class Handler(SimpleHTTPRequestHandler):
         try:
             from python_mappo.human_play import drop_session
             payload = self._read_json_payload()
-            if payload is None:
-                return _send_json(self, {'ok': False, 'message': 'invalid JSON'}, 400)
-            sid = payload.get('session_id') or payload.get('sessionId')
-            if sid:
-                drop_session(sid)
+            sess, err = self._resolve_session(payload)
+            if err:
+                return _send_json(self, {'ok': False, 'message': err[0]}, err[1])
+            drop_session(sess.session_id)
             return _send_json(self, {'ok': True})
         except Exception as e:
             return _send_json(self, {'ok': False, 'message': str(e)}, 500)
