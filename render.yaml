@@ -20,7 +20,10 @@ services:
     name: crane-rl-dash-game
     runtime: python
     plan: free
-    region: oregon
+    # Singapore — closer to Supabase ap-south-1 (Mumbai) than Oregon. Render
+    # cannot move a running service between regions, so changing this line
+    # requires deleting the existing service and re-applying the blueprint.
+    region: singapore
     branch: main
     buildCommand: pip install -r requirements.txt
     startCommand: python app.py
