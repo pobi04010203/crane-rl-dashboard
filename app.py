@@ -25,6 +25,14 @@ ALLOWED_STATIC_PATHS = {'/', '/index.html'}
 PUBLIC_GAME_MODE = os.environ.get('CRANE_PUBLIC_GAME', '').strip().lower() in ('1', 'true', 'yes', 'on')
 PUBLIC_GAME_PREFIXES = ('/api/game/',)
 PUBLIC_AUTH_PREFIXES = ('/api/auth/',)
+# In-process cache for cross-continent Postgres calls. The public custom
+# scenarios list rarely changes and is hit on every page load; without
+# this cache Render(US) ↔ Supabase(IN) round-trips dominate latency.
+# Mutating endpoints (create / update / delete) bust the cache so
+# changes appear immediately for the author.
+_PUBLIC_SCENARIOS_CACHE_TTL = 30  # seconds
+_public_scenarios_cache = {'data': None, 'expires_at': 0.0}
+_public_scenarios_cache_lock = threading.Lock()
 AUTH_COOKIE_NAME = 'crane_auth'
 AUTH_REFRESH_COOKIE_NAME = 'crane_refresh'
 AUTH_COOKIE_MAX_AGE = 60 * 60 * 24 * int(os.environ.get('CRANE_AUTH_SESSION_DAYS', '30') or 30)
@@ -78,6 +86,36 @@ def _send_json(handler, obj, status=200, extra_headers=None):
     handler._pending_extra_headers = {}
     handler.end_headers()
     handler.wfile.write(data)
+
+
+def _get_public_scenarios_cached():
+    """Return the public custom-scenarios list from the in-process cache.
+    Refreshes from Postgres when the cache is empty or stale (TTL controlled
+    by _PUBLIC_SCENARIOS_CACHE_TTL). Network errors degrade to an empty list
+    so the page still renders the system scenarios."""
+    now = time.time()
+    with _public_scenarios_cache_lock:
+        if (_public_scenarios_cache['data'] is not None
+                and _public_scenarios_cache['expires_at'] > now):
+            return _public_scenarios_cache['data']
+    # Outside the lock so a slow DB call doesn't block other callers.
+    try:
+        from python_mappo import storage as _storage
+        data = _storage.list_user_scenarios(visibility='public', with_layout=False)
+    except Exception:
+        data = []
+    with _public_scenarios_cache_lock:
+        _public_scenarios_cache['data'] = data
+        _public_scenarios_cache['expires_at'] = time.time() + _PUBLIC_SCENARIOS_CACHE_TTL
+    return data
+
+
+def _invalidate_public_scenarios_cache():
+    """Bust the cache after a user creates / updates / deletes a scenario so
+    public-visibility changes propagate without a 30 s wait."""
+    with _public_scenarios_cache_lock:
+        _public_scenarios_cache['data'] = None
+        _public_scenarios_cache['expires_at'] = 0.0
 
 
 class SupabaseAuthError(ValueError):
@@ -1660,7 +1698,6 @@ class Handler(SimpleHTTPRequestHandler):
     def _handle_game_scenarios(self, parsed):
         try:
             from python_mappo.scenarios import list_scenarios, get_scenario
-            from python_mappo import storage as _storage
             qs = urllib.parse.parse_qs(parsed.query)
             tier = qs.get('tier', [None])[0] or None
             scenario_id = qs.get('id', [None])[0] or None
@@ -1669,12 +1706,11 @@ class Handler(SimpleHTTPRequestHandler):
                 if not scen:
                     return _send_json(self, {'ok': False, 'message': f'unknown scenario: {scenario_id}'}, 404)
                 return _send_json(self, {'ok': True, 'scenario': scen})
-            # System scenarios from code + public user-created scenarios from DB
+            # System scenarios from code + public user-created scenarios from
+            # the TTL-cached helper (avoids a Postgres round-trip on every
+            # page load — the public list rarely changes).
             scenarios = list_scenarios(tier=tier)
-            try:
-                publics = _storage.list_user_scenarios(visibility='public', with_layout=False)
-            except Exception:
-                publics = []
+            publics = _get_public_scenarios_cached()
             for p in publics:
                 if tier and p.get('tier') != tier:
                     continue
@@ -1756,6 +1792,8 @@ class Handler(SimpleHTTPRequestHandler):
                 owner_display_name=str(user.get('display_name') or user.get('email') or '')[:64],
                 payload=payload,
             )
+            if scen.get('visibility') == 'public':
+                _invalidate_public_scenarios_cache()
             return _send_json(self, {'ok': True, 'scenario': scen}, 201)
         except ValueError as e:
             return _send_json(self, {'ok': False, 'message': str(e)}, 400)
@@ -1782,6 +1820,8 @@ class Handler(SimpleHTTPRequestHandler):
             )
             if not updated:
                 return _send_json(self, {'ok': False, 'message': '시나리오를 찾을 수 없거나 권한이 없습니다.'}, 404)
+            # Any update can change visibility, so bust unconditionally.
+            _invalidate_public_scenarios_cache()
             return _send_json(self, {'ok': True, 'scenario': updated})
         except ValueError as e:
             return _send_json(self, {'ok': False, 'message': str(e)}, 400)
@@ -1802,6 +1842,7 @@ class Handler(SimpleHTTPRequestHandler):
                                                owner_id=str(user.get('id') or ''))
             if not ok:
                 return _send_json(self, {'ok': False, 'message': '시나리오를 찾을 수 없거나 권한이 없습니다.'}, 404)
+            _invalidate_public_scenarios_cache()
             return _send_json(self, {'ok': True})
         except Exception as e:
             return _send_json(self, {'ok': False, 'message': str(e)}, 500)
