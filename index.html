@@ -298,7 +298,10 @@
     .ms-row-rm{background:#7f1d1d;border:1px solid #b91c1c;color:#fff;border-radius:6px;padding:4px 10px;font-size:12px;cursor:pointer}
     .ms-row-rm:hover{background:#b91c1c}
     .ms-preview-wrap{background:#0b1220;border:1px solid var(--line);border-radius:10px;padding:10px;display:inline-block}
-    .ms-preview-wrap svg{display:block;background:#1e293b;border-radius:6px}
+    .ms-preview-wrap svg{display:block;background:#1e293b;border-radius:6px;user-select:none}
+    .ms-preview-wrap svg.msDragging,
+    .ms-preview-wrap svg.msDragging *{cursor:grabbing !important}
+    .ms-preview-wrap svg [data-kind]:hover{filter:brightness(1.25)}
     .ms-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px;margin-top:8px}
     .ms-card{background:#0b1220;border:1px solid var(--line);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:6px}
     .ms-card-head{display:flex;justify-content:space-between;align-items:center;gap:6px}
@@ -899,7 +902,7 @@
       <h3 style="margin-top:18px;font-size:14px">미리보기</h3>
       <div class="ms-preview-wrap">
         <svg id="msPreviewSvg" width="320" height="320" viewBox="0 0 320 320"></svg>
-        <p id="msPreviewNote" class="note" style="font-size:12px;margin:6px 0 0">크레인=파란 원(반경 점선), 양중=노란 점, 제한구역=빨간 사각형.</p>
+        <p id="msPreviewNote" class="note" style="font-size:12px;margin:6px 0 0">크레인=파란 원(반경 점선) · 양중=노란 점 · 제한구역=빨간 사각형. <b>요소를 직접 끌어서 위치를 옮길 수 있습니다</b> — 제한구역의 우측 하단 작은 사각형은 크기 조정 핸들입니다.</p>
       </div>
 
       <div style="margin-top:18px;display:flex;gap:10px;flex-wrap:wrap;align-items:center">
@@ -6691,20 +6694,35 @@ function _msDrawPreview(){
   const VB = 320; const pad = 10; const usable = VB - 2 * pad;
   const sx = v => pad + (v / w) * usable;
   const sy = v => pad + (v / h) * usable;
+  const sxw = v => (v / w) * usable;
+  const syh = v => (v / h) * usable;
   const cr = +($('msCraneRadius')?.value || 18);
-  const parts = [`<rect x="0" y="0" width="${VB}" height="${VB}" fill="#1e293b"/>`];
-  _msState.zones.forEach(z => {
-    parts.push(`<rect x="${sx(z.x)}" y="${sy(z.y)}" width="${(z.w / w) * usable}" height="${(z.h / h) * usable}" fill="rgba(239,68,68,0.3)" stroke="#ef4444" stroke-width="1.5"/>`);
+  // Items below are layered back-to-front. Each interactive element carries
+  // data-kind / data-idx so the single delegated pointer listener on the SVG
+  // can identify what's being grabbed. Visual-only decorations get
+  // pointer-events="none" so they don't steal clicks from the hit area.
+  const parts = [`<rect x="0" y="0" width="${VB}" height="${VB}" fill="#1e293b" pointer-events="none"/>`];
+  // Zones first (under cranes/lifts). Body drags position; bottom-right
+  // square handle resizes.
+  _msState.zones.forEach((z, i) => {
+    const zx = sx(z.x), zy = sy(z.y);
+    const zw = sxw(z.w), zh = syh(z.h);
+    parts.push(`<rect data-kind="zone" data-idx="${i}" x="${zx}" y="${zy}" width="${zw}" height="${zh}" fill="rgba(239,68,68,0.3)" stroke="#ef4444" stroke-width="1.5" style="cursor:grab"/>`);
+    parts.push(`<rect data-kind="zone-resize" data-idx="${i}" x="${zx + zw - 5}" y="${zy + zh - 5}" width="10" height="10" fill="#ef4444" stroke="#fff" stroke-width="1" style="cursor:nwse-resize"/>`);
   });
   _msState.cranes.forEach((c, i) => {
     const rr = Math.max(4, (cr / Math.max(w, h)) * usable);
-    parts.push(`<circle cx="${sx(c.x)}" cy="${sy(c.y)}" r="${rr}" fill="rgba(56,189,248,0.15)" stroke="#38bdf8" stroke-width="1.5" stroke-dasharray="4 4"/>`);
-    parts.push(`<circle cx="${sx(c.x)}" cy="${sy(c.y)}" r="5" fill="#38bdf8"/>`);
-    parts.push(`<text x="${sx(c.x) + 8}" y="${sy(c.y) - 6}" fill="#bae6fd" font-size="11" font-family="ui-monospace,monospace">C${i+1}</text>`);
+    const cx = sx(c.x), cy = sy(c.y);
+    parts.push(`<circle cx="${cx}" cy="${cy}" r="${rr}" fill="rgba(56,189,248,0.15)" stroke="#38bdf8" stroke-width="1.5" stroke-dasharray="4 4" pointer-events="none"/>`);
+    parts.push(`<circle cx="${cx}" cy="${cy}" r="5" fill="#38bdf8" pointer-events="none"/>`);
+    parts.push(`<circle data-kind="crane" data-idx="${i}" cx="${cx}" cy="${cy}" r="11" fill="rgba(0,0,0,0)" pointer-events="all" style="cursor:grab"/>`);
+    parts.push(`<text x="${cx + 8}" y="${cy - 6}" fill="#bae6fd" font-size="11" font-family="ui-monospace,monospace" pointer-events="none">C${i+1}</text>`);
   });
   _msState.lifts.forEach((l, i) => {
-    parts.push(`<circle cx="${sx(l.x)}" cy="${sy(l.y)}" r="3.5" fill="#facc15"/>`);
-    parts.push(`<text x="${sx(l.x) + 5}" y="${sy(l.y) + 3}" fill="#fde68a" font-size="9" font-family="ui-monospace,monospace">${_escHtml(l.id || ('L' + (i+1)))}</text>`);
+    const lx = sx(l.x), ly = sy(l.y);
+    parts.push(`<circle cx="${lx}" cy="${ly}" r="3.5" fill="#facc15" pointer-events="none"/>`);
+    parts.push(`<circle data-kind="lift" data-idx="${i}" cx="${lx}" cy="${ly}" r="9" fill="rgba(0,0,0,0)" pointer-events="all" style="cursor:grab"/>`);
+    parts.push(`<text x="${lx + 5}" y="${ly + 3}" fill="#fde68a" font-size="9" font-family="ui-monospace,monospace" pointer-events="none">${_escHtml(l.id || ('L' + (i+1)))}</text>`);
   });
   svg.innerHTML = parts.join('');
 }
@@ -6712,6 +6730,97 @@ function _msDrawPreview(){
 ['msSiteW','msSiteH','msCraneRadius'].forEach(id => {
   document.addEventListener('input', ev => { if(ev.target && ev.target.id === id) _msDrawPreview(); });
 });
+
+// ----------------------------------------------------------------------------
+// Drag-to-position on the SVG preview
+// ----------------------------------------------------------------------------
+// Convert client (mouse) coords → site coords (0..site_w, 0..site_h), clamped.
+function _msSvgToSite(svg, clientX, clientY){
+  try{
+    const pt = svg.createSVGPoint();
+    pt.x = clientX; pt.y = clientY;
+    const ctm = svg.getScreenCTM(); if(!ctm) return null;
+    const svgPt = pt.matrixTransform(ctm.inverse());
+    const VB = 320; const pad = 10; const usable = VB - 2 * pad;
+    const { w, h } = _msSiteSize();
+    return {
+      x: ((svgPt.x - pad) / usable) * w,
+      y: ((svgPt.y - pad) / usable) * h,
+    };
+  }catch(e){ return null; }
+}
+
+const _msDrag = { kind: null, idx: null, dx: 0, dy: 0 };
+
+function _msAttachSvgDrag(){
+  const svg = $('msPreviewSvg'); if(!svg) return;
+  if(svg.__msDragAttached) return;
+  svg.__msDragAttached = true;
+  svg.style.touchAction = 'none';  // prevent scroll/zoom on touch devices
+
+  svg.addEventListener('pointerdown', (ev) => {
+    const t = ev.target; if(!t || !t.dataset || !t.dataset.kind) return;
+    const kind = t.dataset.kind;
+    const idx = +t.dataset.idx;
+    const pt = _msSvgToSite(svg, ev.clientX, ev.clientY); if(!pt) return;
+    let origin = null;
+    if(kind === 'crane') origin = _msState.cranes[idx];
+    else if(kind === 'lift') origin = _msState.lifts[idx];
+    else if(kind === 'zone' || kind === 'zone-resize') origin = _msState.zones[idx];
+    if(!origin) return;
+    _msDrag.kind = kind; _msDrag.idx = idx;
+    if(kind === 'zone-resize'){
+      _msDrag.dx = pt.x - (origin.x + origin.w);
+      _msDrag.dy = pt.y - (origin.y + origin.h);
+    }else{
+      _msDrag.dx = pt.x - origin.x;
+      _msDrag.dy = pt.y - origin.y;
+    }
+    try{ svg.setPointerCapture(ev.pointerId); }catch(e){}
+    svg.classList.add('msDragging');
+    ev.preventDefault();
+  });
+
+  svg.addEventListener('pointermove', (ev) => {
+    if(!_msDrag.kind) return;
+    const pt = _msSvgToSite(svg, ev.clientX, ev.clientY); if(!pt) return;
+    const { w, h } = _msSiteSize();
+    const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+    const snap = v => Math.round(v * 10) / 10;
+    if(_msDrag.kind === 'crane'){
+      const c = _msState.cranes[_msDrag.idx]; if(!c) return;
+      c.x = clamp(snap(pt.x - _msDrag.dx), 0, w);
+      c.y = clamp(snap(pt.y - _msDrag.dy), 0, h);
+    }else if(_msDrag.kind === 'lift'){
+      const l = _msState.lifts[_msDrag.idx]; if(!l) return;
+      l.x = clamp(snap(pt.x - _msDrag.dx), 0, w);
+      l.y = clamp(snap(pt.y - _msDrag.dy), 0, h);
+    }else if(_msDrag.kind === 'zone'){
+      const z = _msState.zones[_msDrag.idx]; if(!z) return;
+      // Keep size, clamp position so the zone never escapes the site.
+      z.x = clamp(snap(pt.x - _msDrag.dx), 0, Math.max(0, w - z.w));
+      z.y = clamp(snap(pt.y - _msDrag.dy), 0, Math.max(0, h - z.h));
+    }else if(_msDrag.kind === 'zone-resize'){
+      const z = _msState.zones[_msDrag.idx]; if(!z) return;
+      z.w = clamp(snap(pt.x - _msDrag.dx - z.x), 0.5, w - z.x);
+      z.h = clamp(snap(pt.y - _msDrag.dy - z.y), 0.5, h - z.y);
+    }
+    // Redraw the preview every move (cheap — only the SVG innerHTML changes).
+    // Input fields sync once on release so we don't thrash the row DOM
+    // 60× per second during a drag.
+    _msDrawPreview();
+  });
+
+  const endDrag = (ev) => {
+    if(!_msDrag.kind) return;
+    try{ svg.releasePointerCapture(ev.pointerId); }catch(e){}
+    _msDrag.kind = null;
+    svg.classList.remove('msDragging');
+    _msRenderRows();  // commit input values
+  };
+  svg.addEventListener('pointerup', endDrag);
+  svg.addEventListener('pointercancel', endDrag);
+}
 
 function msResetForm(){
   _msState.editingId = null;
@@ -7012,6 +7121,7 @@ async function msLoadByShare(input){
 // Boot — initial empty form + handle ?share= URL parameter
 function _msBoot(){
   _msRenderRows();
+  _msAttachSvgDrag();
   // Auto-load the user's own scenarios so "내 현장 목록" populates even before
   // the section is expanded (so the count badge is accurate immediately).
   try{ if(authUser) refreshMySites(); }catch(e){}
