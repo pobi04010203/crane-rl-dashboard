@@ -135,22 +135,47 @@ def _safe_segment(value: str, fallback: str = "unknown") -> str:
 # Postgres connection
 
 def _get_pg_conn():
-    """Lazy psycopg connection. Returns None when no DATABASE_URL is set
-    (in which case the caller falls back to file storage)."""
+    """Lazy psycopg connection with stale-socket detection. Returns None when
+    no DATABASE_URL is set (caller falls back to file storage).
+
+    Why the health probe: Supabase's transaction pooler silently closes idle
+    connections after a few minutes. psycopg keeps the cached connection
+    object marked as not-closed, so the next query hangs trying to write to
+    a dead socket (we hit a 30 s+ outage today exactly like this). The
+    "SELECT 1" probe is bounded by ``statement_timeout`` baked into the
+    connect string, so a dead connection fails in < 5 s instead of hanging.
+    """
     global _pg_conn
     if not DATABASE_URL:
         return None
+    try:
+        import psycopg  # type: ignore
+    except ImportError as e:
+        raise RuntimeError(
+            "DATABASE_URL is set but psycopg is not installed. "
+            "Add psycopg[binary] to requirements.txt and redeploy."
+        ) from e
     with _pg_lock:
         if _pg_conn is not None and not getattr(_pg_conn, "closed", False):
-            return _pg_conn
-        try:
-            import psycopg  # type: ignore
-        except ImportError as e:
-            raise RuntimeError(
-                "DATABASE_URL is set but psycopg is not installed. "
-                "Add psycopg[binary] to requirements.txt and redeploy."
-            ) from e
-        _pg_conn = psycopg.connect(DATABASE_URL, autocommit=True)
+            try:
+                with _pg_conn.cursor() as cur:
+                    cur.execute("SELECT 1")
+                return _pg_conn
+            except Exception:
+                # Stale / dead connection — drop it and reconnect below.
+                try:
+                    _pg_conn.close()
+                except Exception:
+                    pass
+                _pg_conn = None
+        # Bounded handshake + server-side statement timeout so we fail fast
+        # instead of hanging the request thread on a flaky pooler.
+        _pg_conn = psycopg.connect(
+            DATABASE_URL,
+            autocommit=True,
+            connect_timeout=10,
+            options="-c statement_timeout=15000",
+        )
         _init_pg_schema(_pg_conn)
         return _pg_conn
 
