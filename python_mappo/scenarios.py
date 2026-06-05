@@ -511,6 +511,18 @@ def list_scenarios(tier: Optional[str] = None) -> List[Dict]:
 
 def get_scenario(scenario_id: str) -> Optional[Dict]:
     """Return a deep copy of a scenario by id, or None if not found.
-    Deep copy so callers can mutate without affecting the registry."""
+    Deep copy so callers can mutate without affecting the registry.
+
+    IDs that start with ``usr_`` are user-created scenarios stored in
+    Postgres (see python_mappo.storage.user_scenarios); we resolve those
+    here so existing callers (human_play.create_session, etc.) keep
+    working without branching on the id."""
+    if scenario_id and scenario_id.startswith("usr_"):
+        try:
+            from . import storage as _storage
+        except ImportError:
+            import storage as _storage  # type: ignore
+        custom = _storage.get_user_scenario(scenario_id)
+        return _storage.user_scenario_to_play_format(custom) if custom else None
     s = SCENARIOS.get(scenario_id)
     return copy.deepcopy(s) if s else None

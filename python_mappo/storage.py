@@ -52,6 +52,21 @@ IRL_KIND_CROSS_VALIDATE = "cross_validate"
 IRL_KIND_AB_REPORT = "ab_report"
 IRL_VALID_KINDS = (IRL_KIND_PRIOR, IRL_KIND_CROSS_VALIDATE, IRL_KIND_AB_REPORT)
 
+# User-created scenarios (DB-only feature; falls back with a clear error when
+# DATABASE_URL is unset because the whole point is cross-user sharing).
+USER_SCEN_ID_PREFIX = "usr_"
+USER_SCEN_SHARE_PREFIX = "shr_"
+USER_SCEN_VISIBILITY_PUBLIC = "public"
+USER_SCEN_VISIBILITY_PRIVATE = "private"
+USER_SCEN_VALID_VISIBILITY = (USER_SCEN_VISIBILITY_PRIVATE, USER_SCEN_VISIBILITY_PUBLIC)
+USER_SCEN_VALID_TIERS = ("tutorial", "standard", "expert", "custom")
+USER_SCEN_PER_USER_LIMIT = 50
+USER_SCEN_NAME_MAX = 80
+USER_SCEN_DESC_MAX = 500
+USER_SCEN_MAX_CRANES = 10
+USER_SCEN_MAX_LIFTS = 100
+USER_SCEN_MAX_RESTRICTED = 20
+
 # File-mode artifact name → kind inference
 _FILE_KIND_PREFIXES = {
     "irl_prior_": IRL_KIND_PRIOR,
@@ -199,6 +214,27 @@ def _init_pg_schema(conn):
                 doc         JSONB NOT NULL
             );
             CREATE INDEX IF NOT EXISTS idx_irl_kind_created ON irl_artifacts(kind, created_at DESC);
+
+            -- User-created (shareable) scenarios. owner_id is TEXT (not FK)
+            -- because Supabase Auth users live in auth.users, not user_accounts.
+            CREATE TABLE IF NOT EXISTS user_scenarios (
+                id            TEXT PRIMARY KEY,
+                owner_id      TEXT NOT NULL,
+                name          TEXT NOT NULL,
+                description   TEXT NOT NULL DEFAULT '',
+                tier          TEXT NOT NULL DEFAULT 'custom',
+                difficulty    SMALLINT NOT NULL DEFAULT 3,
+                visibility    TEXT NOT NULL DEFAULT 'private',
+                share_code    TEXT NOT NULL UNIQUE,
+                layout        JSONB NOT NULL,
+                config        JSONB NOT NULL,
+                owner_display_name TEXT NOT NULL DEFAULT '',
+                created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+                updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+            );
+            CREATE INDEX IF NOT EXISTS idx_user_scenarios_owner      ON user_scenarios(owner_id);
+            CREATE INDEX IF NOT EXISTS idx_user_scenarios_visibility ON user_scenarios(visibility);
+            CREATE INDEX IF NOT EXISTS idx_user_scenarios_updated    ON user_scenarios(updated_at DESC);
 
             ALTER TABLE plays ADD COLUMN IF NOT EXISTS user_id UUID;
             ALTER TABLE preferences ADD COLUMN IF NOT EXISTS user_id UUID;
@@ -1136,6 +1172,352 @@ def latest_irl_artifact(kind: str) -> Optional[Dict]:
     if doc is None:
         return None
     return {"summary": top, "doc": doc}
+
+
+# ----------------------------------------------------------------------
+# User-created scenarios (shareable layouts)
+
+def _user_scen_db_or_raise():
+    conn = _get_pg_conn()
+    if conn is None:
+        raise RuntimeError(
+            "user_scenarios requires DATABASE_URL — the feature is cross-user "
+            "sharing and there is no file fallback. Configure DATABASE_URL "
+            "(Supabase / Neon Postgres) on the deployment."
+        )
+    return conn
+
+
+def _coerce_float(value, *, field: str, lo: Optional[float] = None,
+                  hi: Optional[float] = None) -> float:
+    try:
+        f = float(value)
+    except (TypeError, ValueError):
+        raise ValueError(f"{field} must be a number (got {value!r})")
+    if f != f:  # NaN
+        raise ValueError(f"{field} must be finite (got NaN)")
+    if lo is not None and f < lo:
+        raise ValueError(f"{field} must be ≥ {lo} (got {f})")
+    if hi is not None and f > hi:
+        raise ValueError(f"{field} must be ≤ {hi} (got {f})")
+    return f
+
+
+def _coerce_int(value, *, field: str, lo: Optional[int] = None,
+                hi: Optional[int] = None) -> int:
+    try:
+        i = int(value)
+    except (TypeError, ValueError):
+        raise ValueError(f"{field} must be an integer (got {value!r})")
+    if lo is not None and i < lo:
+        raise ValueError(f"{field} must be ≥ {lo} (got {i})")
+    if hi is not None and i > hi:
+        raise ValueError(f"{field} must be ≤ {hi} (got {i})")
+    return i
+
+
+def _validate_user_scenario_layout(layout: Any, config: Dict) -> Dict:
+    """Validate + normalize layout. Mirrors the structural assumptions
+    CraneSchedulingEnv makes (cranes/lifts/restrictedZones lists). Coordinates
+    are bounded by the site_width/height from config."""
+    if not isinstance(layout, dict):
+        raise ValueError("layout must be an object")
+    cranes_in = layout.get("cranes") or []
+    lifts_in = layout.get("lifts") or []
+    zones_in = layout.get("restrictedZones") or []
+    if not isinstance(cranes_in, list) or not isinstance(lifts_in, list) or not isinstance(zones_in, list):
+        raise ValueError("layout.cranes / lifts / restrictedZones must each be arrays")
+    if len(cranes_in) < 1 or len(cranes_in) > USER_SCEN_MAX_CRANES:
+        raise ValueError(f"크레인은 1~{USER_SCEN_MAX_CRANES}대여야 합니다 (현재 {len(cranes_in)}대)")
+    if len(lifts_in) < 1 or len(lifts_in) > USER_SCEN_MAX_LIFTS:
+        raise ValueError(f"양중은 1~{USER_SCEN_MAX_LIFTS}개여야 합니다 (현재 {len(lifts_in)}개)")
+    if len(zones_in) > USER_SCEN_MAX_RESTRICTED:
+        raise ValueError(f"제한구역은 최대 {USER_SCEN_MAX_RESTRICTED}개입니다 (현재 {len(zones_in)}개)")
+    site_w = float(config.get("site_width") or 100.0)
+    site_h = float(config.get("site_height") or 100.0)
+    cranes_out: List[Dict] = []
+    for i, c in enumerate(cranes_in):
+        if not isinstance(c, dict):
+            raise ValueError(f"crane[{i}] must be an object")
+        cx = _coerce_float(c.get("x"), field=f"crane[{i}].x", lo=0, hi=site_w)
+        cy = _coerce_float(c.get("y"), field=f"crane[{i}].y", lo=0, hi=site_h)
+        out = {"x": cx, "y": cy}
+        if "setup_x" in c and c["setup_x"] is not None:
+            out["setup_x"] = _coerce_float(c["setup_x"], field=f"crane[{i}].setup_x", lo=0, hi=site_w)
+        if "setup_y" in c and c["setup_y"] is not None:
+            out["setup_y"] = _coerce_float(c["setup_y"], field=f"crane[{i}].setup_y", lo=0, hi=site_h)
+        cranes_out.append(out)
+    lifts_out: List[Dict] = []
+    for i, l in enumerate(lifts_in):
+        if not isinstance(l, dict):
+            raise ValueError(f"lift[{i}] must be an object")
+        lx = _coerce_float(l.get("x"), field=f"lift[{i}].x", lo=0, hi=site_w)
+        ly = _coerce_float(l.get("y"), field=f"lift[{i}].y", lo=0, hi=site_h)
+        weight = _coerce_float(l.get("weight") if l.get("weight") is not None else 10.0,
+                               field=f"lift[{i}].weight", lo=0, hi=200)
+        out = {"id": str(l.get("id") or f"L{i+1}")[:32], "x": lx, "y": ly, "weight": weight}
+        lifts_out.append(out)
+    zones_out: List[Dict] = []
+    for i, z in enumerate(zones_in):
+        if not isinstance(z, dict):
+            raise ValueError(f"restrictedZones[{i}] must be an object")
+        zx = _coerce_float(z.get("x"), field=f"restrictedZones[{i}].x", lo=0, hi=site_w)
+        zy = _coerce_float(z.get("y"), field=f"restrictedZones[{i}].y", lo=0, hi=site_h)
+        zw = _coerce_float(z.get("w"), field=f"restrictedZones[{i}].w", lo=0.5, hi=site_w)
+        zh = _coerce_float(z.get("h"), field=f"restrictedZones[{i}].h", lo=0.5, hi=site_h)
+        zones_out.append({"x": zx, "y": zy, "w": zw, "h": zh})
+    return {"cranes": cranes_out, "lifts": lifts_out, "restrictedZones": zones_out}
+
+
+def _validate_user_scenario_config(config_in: Any) -> Dict:
+    if not isinstance(config_in, dict):
+        raise ValueError("config must be an object")
+    site_w = _coerce_float(config_in.get("site_width") or 100.0, field="config.site_width", lo=20, hi=500)
+    site_h = _coerce_float(config_in.get("site_height") or 100.0, field="config.site_height", lo=20, hi=500)
+    cfg = {
+        "fixed_duration": _coerce_float(config_in.get("fixed_duration") or 25.0,
+                                        field="config.fixed_duration", lo=1, hi=200),
+        "setup_time":     _coerce_float(config_in.get("setup_time") or 10.0,
+                                        field="config.setup_time", lo=0, hi=120),
+        "teardown_time":  _coerce_float(config_in.get("teardown_time") or 5.0,
+                                        field="config.teardown_time", lo=0, hi=120),
+        "crane_radius":   _coerce_float(config_in.get("crane_radius") or 18.0,
+                                        field="config.crane_radius", lo=3, hi=80),
+        "site_width":  site_w,
+        "site_height": site_h,
+        "candidate_k": 999,  # human play: unrestricted
+        "max_steps":   _coerce_int(config_in.get("max_steps") or 220,
+                                   field="config.max_steps", lo=20, hi=1000),
+        "lift_weight_min_t": _coerce_float(config_in.get("lift_weight_min_t") or 0.0,
+                                           field="config.lift_weight_min_t", lo=0, hi=200),
+        "lift_weight_max_t": _coerce_float(config_in.get("lift_weight_max_t") or 50.0,
+                                           field="config.lift_weight_max_t", lo=0, hi=200),
+        "default_lift_weight_t": _coerce_float(config_in.get("default_lift_weight_t") or 10.0,
+                                               field="config.default_lift_weight_t", lo=0, hi=200),
+    }
+    curve = config_in.get("crane_capacity_curve")
+    if isinstance(curve, list) and curve:
+        out_curve: List[List[float]] = []
+        for i, pt in enumerate(curve):
+            if not isinstance(pt, (list, tuple)) or len(pt) != 2:
+                raise ValueError(f"crane_capacity_curve[{i}] must be [radius, capacity]")
+            r = _coerce_float(pt[0], field=f"crane_capacity_curve[{i}].radius", lo=0, hi=100)
+            c = _coerce_float(pt[1], field=f"crane_capacity_curve[{i}].capacity", lo=0, hi=200)
+            out_curve.append([r, c])
+        cfg["crane_capacity_curve"] = out_curve
+    return cfg
+
+
+def _validate_user_scenario_payload(payload: Any) -> Dict:
+    if not isinstance(payload, dict):
+        raise ValueError("payload must be an object")
+    name = str(payload.get("name") or "").strip()
+    if not name:
+        raise ValueError("이름(name)은 필수입니다")
+    if len(name) > USER_SCEN_NAME_MAX:
+        raise ValueError(f"이름은 최대 {USER_SCEN_NAME_MAX}자입니다")
+    description = str(payload.get("description") or "").strip()
+    if len(description) > USER_SCEN_DESC_MAX:
+        raise ValueError(f"설명은 최대 {USER_SCEN_DESC_MAX}자입니다")
+    tier = str(payload.get("tier") or "custom").strip().lower()
+    if tier not in USER_SCEN_VALID_TIERS:
+        raise ValueError(f"tier must be one of {USER_SCEN_VALID_TIERS}")
+    difficulty = _coerce_int(payload.get("difficulty") or 3, field="difficulty", lo=1, hi=5)
+    visibility = str(payload.get("visibility") or "private").strip().lower()
+    if visibility not in USER_SCEN_VALID_VISIBILITY:
+        raise ValueError(f"visibility must be one of {USER_SCEN_VALID_VISIBILITY}")
+    config = _validate_user_scenario_config(payload.get("config") or {})
+    layout = _validate_user_scenario_layout(payload.get("layout") or {}, config)
+    return {
+        "name": name,
+        "description": description,
+        "tier": tier,
+        "difficulty": difficulty,
+        "visibility": visibility,
+        "layout": layout,
+        "config": config,
+    }
+
+
+def _new_user_scenario_id() -> str:
+    return USER_SCEN_ID_PREFIX + uuid.uuid4().hex[:12]
+
+
+def _new_share_code() -> str:
+    return USER_SCEN_SHARE_PREFIX + str(uuid.uuid4())
+
+
+def _row_to_user_scenario(row, *, with_layout: bool = True) -> Dict:
+    (sid, owner_id, name, description, tier, difficulty, visibility, share_code,
+     layout, config, owner_display_name, created_at, updated_at) = row
+    if isinstance(layout, str):
+        layout = json.loads(layout)
+    if isinstance(config, str):
+        config = json.loads(config)
+    out = {
+        "id": sid,
+        "owner_id": owner_id,
+        "owner_display_name": owner_display_name or "",
+        "name": name,
+        "description": description or "",
+        "tier": tier,
+        "difficulty": difficulty,
+        "visibility": visibility,
+        "share_code": share_code,
+        "num_cranes": len((layout or {}).get("cranes") or []),
+        "num_lifts": len((layout or {}).get("lifts") or []),
+        "num_restricted": len((layout or {}).get("restrictedZones") or []),
+        "created_at": created_at.isoformat() if isinstance(created_at, datetime) else created_at,
+        "updated_at": updated_at.isoformat() if isinstance(updated_at, datetime) else updated_at,
+    }
+    if with_layout:
+        out["layout"] = layout
+        out["config"] = config
+    return out
+
+
+def create_user_scenario(owner_id: str, owner_display_name: str, payload: Dict) -> Dict:
+    """Insert a new user scenario. Raises ValueError on validation failure or
+    quota exceeded."""
+    if not owner_id:
+        raise ValueError("owner_id required")
+    clean = _validate_user_scenario_payload(payload)
+    conn = _user_scen_db_or_raise()
+    with conn.cursor() as cur:
+        cur.execute("SELECT COUNT(*) FROM user_scenarios WHERE owner_id = %s", (owner_id,))
+        (count,) = cur.fetchone()
+        if count >= USER_SCEN_PER_USER_LIMIT:
+            raise ValueError(f"한 계정당 최대 {USER_SCEN_PER_USER_LIMIT}개까지 만들 수 있습니다 (현재 {count}개)")
+        sid = _new_user_scenario_id()
+        share_code = _new_share_code()
+        cur.execute(
+            "INSERT INTO user_scenarios "
+            "(id, owner_id, name, description, tier, difficulty, visibility, share_code, "
+            " layout, config, owner_display_name) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s) "
+            "RETURNING id, owner_id, name, description, tier, difficulty, visibility, share_code, "
+            "          layout, config, owner_display_name, created_at, updated_at",
+            (sid, owner_id, clean["name"], clean["description"], clean["tier"],
+             clean["difficulty"], clean["visibility"], share_code,
+             json.dumps(clean["layout"], ensure_ascii=False),
+             json.dumps(clean["config"], ensure_ascii=False),
+             str(owner_display_name or "")[:64]),
+        )
+        return _row_to_user_scenario(cur.fetchone())
+
+
+def update_user_scenario(scenario_id: str, owner_id: str, payload: Dict) -> Optional[Dict]:
+    """Update fields on a user scenario the caller owns. Returns updated row
+    or None if not found / not owner."""
+    if not scenario_id or not owner_id:
+        raise ValueError("scenario_id and owner_id required")
+    clean = _validate_user_scenario_payload(payload)
+    conn = _user_scen_db_or_raise()
+    with conn.cursor() as cur:
+        cur.execute(
+            "UPDATE user_scenarios SET "
+            "  name=%s, description=%s, tier=%s, difficulty=%s, visibility=%s, "
+            "  layout=%s::jsonb, config=%s::jsonb, updated_at=now() "
+            "WHERE id=%s AND owner_id=%s "
+            "RETURNING id, owner_id, name, description, tier, difficulty, visibility, share_code, "
+            "          layout, config, owner_display_name, created_at, updated_at",
+            (clean["name"], clean["description"], clean["tier"], clean["difficulty"],
+             clean["visibility"],
+             json.dumps(clean["layout"], ensure_ascii=False),
+             json.dumps(clean["config"], ensure_ascii=False),
+             scenario_id, owner_id),
+        )
+        row = cur.fetchone()
+        return _row_to_user_scenario(row) if row else None
+
+
+def delete_user_scenario(scenario_id: str, owner_id: str) -> bool:
+    if not scenario_id or not owner_id:
+        return False
+    conn = _user_scen_db_or_raise()
+    with conn.cursor() as cur:
+        cur.execute("DELETE FROM user_scenarios WHERE id=%s AND owner_id=%s",
+                    (scenario_id, owner_id))
+        return cur.rowcount > 0
+
+
+def get_user_scenario(scenario_id: str) -> Optional[Dict]:
+    """Look up a single user scenario by id. No access control here — callers
+    enforce owner / visibility / share-code checks."""
+    if not scenario_id:
+        return None
+    conn = _user_scen_db_or_raise()
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT id, owner_id, name, description, tier, difficulty, visibility, share_code, "
+            "       layout, config, owner_display_name, created_at, updated_at "
+            "FROM user_scenarios WHERE id=%s",
+            (scenario_id,),
+        )
+        row = cur.fetchone()
+        return _row_to_user_scenario(row) if row else None
+
+
+def get_user_scenario_by_share_code(share_code: str) -> Optional[Dict]:
+    if not share_code:
+        return None
+    conn = _user_scen_db_or_raise()
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT id, owner_id, name, description, tier, difficulty, visibility, share_code, "
+            "       layout, config, owner_display_name, created_at, updated_at "
+            "FROM user_scenarios WHERE share_code=%s",
+            (share_code,),
+        )
+        row = cur.fetchone()
+        return _row_to_user_scenario(row) if row else None
+
+
+def list_user_scenarios(
+    *, owner_id: Optional[str] = None, visibility: Optional[str] = None,
+    with_layout: bool = False, limit: int = 200,
+) -> List[Dict]:
+    """List user scenarios. Pass owner_id to filter to one user; pass
+    visibility='public' to scope to public ones. Layout is omitted by default
+    to keep payload small — pass with_layout=True for the session-start
+    resolver / share-code lookup."""
+    conn = _user_scen_db_or_raise()
+    sql = ("SELECT id, owner_id, name, description, tier, difficulty, visibility, share_code, "
+           "       layout, config, owner_display_name, created_at, updated_at "
+           "FROM user_scenarios")
+    params: List[Any] = []
+    wheres = []
+    if owner_id:
+        wheres.append("owner_id = %s"); params.append(owner_id)
+    if visibility:
+        if visibility not in USER_SCEN_VALID_VISIBILITY:
+            raise ValueError(f"visibility must be one of {USER_SCEN_VALID_VISIBILITY}")
+        wheres.append("visibility = %s"); params.append(visibility)
+    if wheres:
+        sql += " WHERE " + " AND ".join(wheres)
+    sql += " ORDER BY updated_at DESC LIMIT %s"
+    params.append(max(1, min(500, int(limit or 200))))
+    out: List[Dict] = []
+    with conn.cursor() as cur:
+        cur.execute(sql, params)
+        for row in cur.fetchall():
+            out.append(_row_to_user_scenario(row, with_layout=with_layout))
+    return out
+
+
+def user_scenario_to_play_format(custom: Dict) -> Dict:
+    """Convert a user_scenarios row into the dict shape that
+    python_mappo.scenarios.SCENARIOS uses (the human_play session reads
+    layout/config off this directly)."""
+    return {
+        "id": custom["id"],
+        "tier": custom.get("tier") or "custom",
+        "name": custom["name"],
+        "description": custom.get("description") or "",
+        "difficulty": int(custom.get("difficulty") or 3),
+        "layout": custom["layout"],
+        "config": custom["config"],
+    }
 
 
 # ----------------------------------------------------------------------
