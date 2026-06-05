@@ -336,7 +336,6 @@
     <button class="tab-btn admin-only" id="tabBtn-models" onclick="showTab('models'); refreshModelManager()">모델 관리</button>
     <button class="tab-btn admin-only" id="tabBtn-plan" onclick="showTab('plan')">AI 양중계획 생성</button>
     <button class="tab-btn active" id="tabBtn-game" onclick="showTab('game')">사람 풀이 (게임)</button>
-    <button class="tab-btn" id="tabBtn-mySite" onclick="showTab('mySite'); refreshMySites()">내 현장</button>
     <button class="tab-btn admin-only" id="tabBtn-gameData" onclick="showTab('gameData'); refreshGameDataMgr()">게임 데이터 관리</button>
     <button class="tab-btn admin-only" id="tabBtn-results" onclick="showTab('results')">결과/Replay</button>
   </nav>
@@ -851,8 +850,82 @@
         <label>직무/역할 <input id="gameRole" maxlength="80" placeholder="로그인 시 자동 채워짐" readonly></label>
         <label>&nbsp;<button class="secondary" onclick="loadGameScenarios()">시나리오 목록 새로고침</button></label>
       </div>
+      <div style="margin:6px 0 10px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <button class="secondary" onclick="msJumpToBuilder(true)">🛠 내 현장 만들기</button>
+        <button class="secondary" onclick="msJumpToMyList()">📋 내 현장 목록</button>
+        <button class="secondary" onclick="msJumpToShareInput()">🔗 공유 링크로 열기</button>
+        <span class="note" style="font-size:11px">로그인 시 본인이 만든 현장도 여기에 함께 표시됩니다.</span>
+      </div>
       <div id="gameScenarioGrid" class="scen-grid">
         <p class="note" style="grid-column:1/-1;text-align:center;padding:20px">시나리오 로딩 중...</p>
+      </div>
+    </details>
+
+    <details class="section" id="msBuilderSection">
+      <summary>🛠 내 현장 만들기 <span class="hint">크레인 · 양중 · 제한구역을 직접 배치해서 저장 · 공유</span></summary>
+      <p class="note" style="margin:8px 0 0">로그인 시 저장 가능. 한 계정당 최대 50개. 공개로 설정하면 위 시나리오 목록에 "커뮤니티"로 표시됩니다.</p>
+      <div class="grid" style="margin-top:10px">
+        <label>현장 이름 <span style="color:#f87171">*</span><input id="msName" maxlength="80" placeholder="예: 우리 동네 5층 현장"></label>
+        <label>난이도 <select id="msDifficulty"><option value="1">★ 매우 쉬움</option><option value="2">★★ 쉬움</option><option value="3" selected>★★★ 보통</option><option value="4">★★★★ 어려움</option><option value="5">★★★★★ 매우 어려움</option></select></label>
+        <label>카테고리 (tier) <select id="msTier"><option value="custom" selected>커뮤니티</option><option value="tutorial">튜토리얼</option><option value="standard">표준</option><option value="expert">전문가</option></select></label>
+        <label>공개 범위
+          <select id="msVisibility">
+            <option value="private" selected>비공개 (공유 링크로만 접근)</option>
+            <option value="public">공개 (시나리오 목록에 노출)</option>
+          </select>
+        </label>
+        <label style="grid-column:1/-1">설명<input id="msDescription" maxlength="500" placeholder="이 현장의 특징을 한 줄로 (선택)"></label>
+      </div>
+
+      <h3 style="margin-top:18px;font-size:14px">환경 설정</h3>
+      <div class="grid">
+        <label>현장 폭 (m)<input id="msSiteW" type="number" min="20" max="500" step="1" value="100"></label>
+        <label>현장 높이 (m)<input id="msSiteH" type="number" min="20" max="500" step="1" value="100"></label>
+        <label>크레인 작업반경 (m)<input id="msCraneRadius" type="number" min="3" max="80" step="0.5" value="18"></label>
+        <label>고정 양중 시간 (s)<input id="msFixedDuration" type="number" min="1" max="200" step="0.5" value="25"></label>
+        <label>Setup 시간 (s)<input id="msSetupTime" type="number" min="0" max="120" step="0.5" value="10"></label>
+        <label>Teardown 시간 (s)<input id="msTeardownTime" type="number" min="0" max="120" step="0.5" value="5"></label>
+      </div>
+
+      <h3 style="margin-top:18px;font-size:14px">크레인 <span class="hint" style="font-size:11px;color:var(--muted);margin-left:6px">최대 10대</span> <button class="secondary" style="margin-left:8px;padding:4px 10px;font-size:12px" onclick="msAddCrane()">+ 크레인 추가</button></h3>
+      <div id="msCraneList" class="ms-row-list"></div>
+
+      <h3 style="margin-top:18px;font-size:14px">양중 (lifts) <span class="hint" style="font-size:11px;color:var(--muted);margin-left:6px">최대 100개</span> <button class="secondary" style="margin-left:8px;padding:4px 10px;font-size:12px" onclick="msAddLift()">+ 양중 추가</button> <button class="secondary" style="margin-left:4px;padding:4px 10px;font-size:12px" onclick="msGenerateLifts()">자동 생성 5개</button></h3>
+      <div id="msLiftList" class="ms-row-list"></div>
+
+      <h3 style="margin-top:18px;font-size:14px">제한구역 <span class="hint" style="font-size:11px;color:var(--muted);margin-left:6px">최대 20개 (선택)</span> <button class="secondary" style="margin-left:8px;padding:4px 10px;font-size:12px" onclick="msAddZone()">+ 제한구역 추가</button></h3>
+      <div id="msZoneList" class="ms-row-list"></div>
+
+      <h3 style="margin-top:18px;font-size:14px">미리보기</h3>
+      <div class="ms-preview-wrap">
+        <svg id="msPreviewSvg" width="320" height="320" viewBox="0 0 320 320"></svg>
+        <p id="msPreviewNote" class="note" style="font-size:12px;margin:6px 0 0">크레인=파란 원(반경 점선), 양중=노란 점, 제한구역=빨간 사각형.</p>
+      </div>
+
+      <div style="margin-top:18px;display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+        <button class="good" onclick="msSave()" id="msSaveBtn">저장</button>
+        <button class="secondary" onclick="msResetForm()">초기화</button>
+        <span id="msSaveStatus" class="note"></span>
+      </div>
+    </details>
+
+    <details class="section" id="msMyListSection">
+      <summary>📋 내 현장 목록 <span class="hint">수정 · 공유 · 삭제</span></summary>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0">
+        <button class="secondary" onclick="refreshMySites()">새로고침</button>
+        <span id="msListStatus" class="note"></span>
+      </div>
+      <div id="msList" class="ms-list"></div>
+    </details>
+
+    <details class="section" id="msShareInputSection">
+      <summary>🔗 공유 링크로 시나리오 열기 <span class="hint">친구가 보낸 공유 코드/URL 입력</span></summary>
+      <div class="grid" style="margin-top:10px">
+        <label style="grid-column:1/-1">공유 코드 또는 URL<input id="msShareInput" placeholder="shr_xxxxxxxx-xxxx-... 또는 https://.../?share=shr_..."></label>
+      </div>
+      <div style="margin-top:10px;display:flex;gap:8px">
+        <button class="good" onclick="msLoadByShare()">불러오기</button>
+        <span id="msShareStatus" class="note"></span>
       </div>
     </details>
 
@@ -1013,81 +1086,6 @@
         </div>
       </details>
     </div>
-  </section>
-
-  <section data-tab="mySite">
-    <div class="game-intro">
-      <h2>🛠 내 현장 만들기 · 공유</h2>
-      <p>직접 현장을 설계해서 저장하고, 친구에게 공유하세요. 공개로 설정하면 시나리오 목록에 "커뮤니티" 카테고리로 노출됩니다.</p>
-      <p class="note">로그인이 필요합니다. 한 계정당 최대 50개. 공유 링크가 있으면 비공개도 접근 가능.</p>
-    </div>
-
-    <details class="section" open id="msBuilderSection">
-      <summary>1. 현장 설계 <span class="hint">크레인 · 양중 · 제한구역 · 환경 설정</span></summary>
-      <div class="grid" style="margin-top:10px">
-        <label>현장 이름 <span style="color:#f87171">*</span><input id="msName" maxlength="80" placeholder="예: 우리 동네 5층 현장"></label>
-        <label>난이도 <select id="msDifficulty"><option value="1">★ 매우 쉬움</option><option value="2">★★ 쉬움</option><option value="3" selected>★★★ 보통</option><option value="4">★★★★ 어려움</option><option value="5">★★★★★ 매우 어려움</option></select></label>
-        <label>카테고리 (tier) <select id="msTier"><option value="custom" selected>커뮤니티</option><option value="tutorial">튜토리얼</option><option value="standard">표준</option><option value="expert">전문가</option></select></label>
-        <label>공개 범위
-          <select id="msVisibility">
-            <option value="private" selected>비공개 (공유 링크로만 접근)</option>
-            <option value="public">공개 (시나리오 목록에 노출)</option>
-          </select>
-        </label>
-        <label style="grid-column:1/-1">설명<input id="msDescription" maxlength="500" placeholder="이 현장의 특징을 한 줄로 (선택)"></label>
-      </div>
-
-      <h3 style="margin-top:18px;font-size:14px">환경 설정</h3>
-      <div class="grid">
-        <label>현장 폭 (m)<input id="msSiteW" type="number" min="20" max="500" step="1" value="100"></label>
-        <label>현장 높이 (m)<input id="msSiteH" type="number" min="20" max="500" step="1" value="100"></label>
-        <label>크레인 작업반경 (m)<input id="msCraneRadius" type="number" min="3" max="80" step="0.5" value="18"></label>
-        <label>고정 양중 시간 (s)<input id="msFixedDuration" type="number" min="1" max="200" step="0.5" value="25"></label>
-        <label>Setup 시간 (s)<input id="msSetupTime" type="number" min="0" max="120" step="0.5" value="10"></label>
-        <label>Teardown 시간 (s)<input id="msTeardownTime" type="number" min="0" max="120" step="0.5" value="5"></label>
-      </div>
-
-      <h3 style="margin-top:18px;font-size:14px">크레인 <span class="hint" style="font-size:11px;color:var(--muted);margin-left:6px">최대 10대</span> <button class="secondary" style="margin-left:8px;padding:4px 10px;font-size:12px" onclick="msAddCrane()">+ 크레인 추가</button></h3>
-      <div id="msCraneList" class="ms-row-list"></div>
-
-      <h3 style="margin-top:18px;font-size:14px">양중 (lifts) <span class="hint" style="font-size:11px;color:var(--muted);margin-left:6px">최대 100개</span> <button class="secondary" style="margin-left:8px;padding:4px 10px;font-size:12px" onclick="msAddLift()">+ 양중 추가</button> <button class="secondary" style="margin-left:4px;padding:4px 10px;font-size:12px" onclick="msGenerateLifts()">자동 생성 5개</button></h3>
-      <div id="msLiftList" class="ms-row-list"></div>
-
-      <h3 style="margin-top:18px;font-size:14px">제한구역 <span class="hint" style="font-size:11px;color:var(--muted);margin-left:6px">최대 20개 (선택)</span> <button class="secondary" style="margin-left:8px;padding:4px 10px;font-size:12px" onclick="msAddZone()">+ 제한구역 추가</button></h3>
-      <div id="msZoneList" class="ms-row-list"></div>
-
-      <h3 style="margin-top:18px;font-size:14px">미리보기</h3>
-      <div class="ms-preview-wrap">
-        <svg id="msPreviewSvg" width="320" height="320" viewBox="0 0 320 320"></svg>
-        <p id="msPreviewNote" class="note" style="font-size:12px;margin:6px 0 0">크레인=파란 원(반경 점선), 양중=노란 점, 제한구역=빨간 사각형.</p>
-      </div>
-
-      <div style="margin-top:18px;display:flex;gap:10px;flex-wrap:wrap;align-items:center">
-        <button class="good" onclick="msSave()" id="msSaveBtn">저장</button>
-        <button class="secondary" onclick="msResetForm()">초기화</button>
-        <span id="msSaveStatus" class="note"></span>
-      </div>
-    </details>
-
-    <details class="section" open>
-      <summary>2. 내 현장 목록 <span class="hint">수정 · 공유 · 삭제</span></summary>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0">
-        <button class="secondary" onclick="refreshMySites()">새로고침</button>
-        <span id="msListStatus" class="note"></span>
-      </div>
-      <div id="msList" class="ms-list"></div>
-    </details>
-
-    <details class="section">
-      <summary>3. 공유 링크로 시나리오 열기 <span class="hint">친구가 보낸 공유 코드/URL 입력</span></summary>
-      <div class="grid" style="margin-top:10px">
-        <label style="grid-column:1/-1">공유 코드 또는 URL<input id="msShareInput" placeholder="shr_xxxxxxxx-xxxx-... 또는 https://.../?share=shr_..."></label>
-      </div>
-      <div style="margin-top:10px;display:flex;gap:8px">
-        <button class="good" onclick="msLoadByShare()">불러오기</button>
-        <span id="msShareStatus" class="note"></span>
-      </div>
-    </details>
   </section>
 
   <!-- Share modal (used to display a scenario's share URL for copying) -->
@@ -6846,8 +6844,9 @@ async function refreshMySites(){
 
 async function msPlay(scenarioId){
   if(!authUser){ await showAlert('로그인이 필요합니다.'); return; }
-  // Hand off to the existing gameStart flow — switch to game tab, then start.
-  showTab('game');
+  // Hand off to the existing gameStart flow — game tab is the same tab now,
+  // so just scroll to the scenario grid and start.
+  const grid = $('gameScenarioGrid'); if(grid) grid.scrollIntoView({behavior:'smooth', block:'start'});
   setTimeout(() => gameStart(scenarioId), 150);
 }
 
@@ -6857,11 +6856,32 @@ async function msEdit(scenarioId){
     const data = await r.json();
     if(!data.ok) throw new Error(data.message || 'failed');
     _msLoadIntoForm(data.scenario, /*editing*/ true);
-    const sec = $('msBuilderSection'); if(sec) sec.open = true;
-    if(sec) sec.scrollIntoView({behavior:'smooth', block:'start'});
+    msJumpToBuilder(false);
   }catch(e){
     await showAlert('불러오기 실패: ' + e.message);
   }
+}
+
+// Open one of the three "내 현장" details blocks and scroll to it. The blocks
+// live as siblings of "1. 시나리오 선택" inside the game tab, so they're
+// already on-screen — these helpers just expand + scroll the right one.
+function msJumpToBuilder(reset){
+  const sec = $('msBuilderSection'); if(!sec) return;
+  if(reset) msResetForm();
+  sec.open = true;
+  sec.scrollIntoView({behavior:'smooth', block:'start'});
+}
+function msJumpToMyList(){
+  const sec = $('msMyListSection'); if(!sec) return;
+  sec.open = true;
+  refreshMySites();
+  sec.scrollIntoView({behavior:'smooth', block:'start'});
+}
+function msJumpToShareInput(){
+  const sec = $('msShareInputSection'); if(!sec) return;
+  sec.open = true;
+  sec.scrollIntoView({behavior:'smooth', block:'start'});
+  setTimeout(() => { const inp = $('msShareInput'); if(inp) inp.focus(); }, 200);
 }
 
 function _msLoadIntoForm(scen, editing){
@@ -6976,11 +6996,11 @@ async function msLoadByShare(input){
     const play = await showConfirm(`"${scen.name}" 현장을 지금 플레이하시겠습니까? (취소 시 빌더에 불러옵니다)`,
                                    {title:'공유받은 현장', okLabel:'▶ 플레이', cancelLabel:'빌더에 불러오기'});
     if(play){
-      showTab('game');
+      const grid = $('gameScenarioGrid'); if(grid) grid.scrollIntoView({behavior:'smooth', block:'start'});
       setTimeout(() => gameStart(scen.id), 150);
     }else{
       _msLoadIntoForm(scen, /*editing*/ false);
-      const sec = $('msBuilderSection'); if(sec){ sec.open = true; sec.scrollIntoView({behavior:'smooth'}); }
+      msJumpToBuilder(false);
     }
     return scen;
   }catch(e){
@@ -6992,13 +7012,17 @@ async function msLoadByShare(input){
 // Boot — initial empty form + handle ?share= URL parameter
 function _msBoot(){
   _msRenderRows();
+  // Auto-load the user's own scenarios so "내 현장 목록" populates even before
+  // the section is expanded (so the count badge is accurate immediately).
+  try{ if(authUser) refreshMySites(); }catch(e){}
   try{
     const params = new URLSearchParams(location.search);
     const share = params.get('share');
     if(share && share.startsWith('shr_')){
-      // Defer slightly so authUser is populated before we possibly route to /game tab.
+      // Defer slightly so authUser is populated.
       setTimeout(() => {
-        showTab('mySite');
+        msJumpToShareInput();
+        const inp = $('msShareInput'); if(inp) inp.value = share;
         msLoadByShare(share);
       }, 300);
     }
@@ -7013,7 +7037,8 @@ let _lbPollLastTopId = null;  // path of current #1 to detect a new leader
 
 function _isLeaderboardTabVisible(){
   // The leaderboard lives inside the "game" tab; consider it visible whenever
-  // the game tab itself is active (cheap heuristic — avoids polling on /mySite).
+  // the game tab itself is active (cheap heuristic — covers the polling case
+  // since /api/game/leaderboard is only consumed by widgets inside this tab).
   const sec = document.querySelector('section[data-tab="game"]');
   return !!(sec && sec.classList.contains('active') && !document.hidden);
 }
