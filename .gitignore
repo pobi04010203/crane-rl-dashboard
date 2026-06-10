@@ -8,6 +8,8 @@ codex_server.log
 .claude/
 python_mappo/dashboard_runs/
 python_mappo/auto_reward_runs/
+rl_trainer/dashboard_runs/
+rl_trainer/auto_reward_runs/
 server.log
 # Human-play data and IRL artifacts (runtime outputs, regenerated locally)
 human_plays/
@@ -16,3 +18,7 @@ irl_priors/
 python_mappo/irl_priors/
 # Local auth fallback store — contains password hashes, never commit
 auth_data/
+# Local environment file — Supabase keys + DATABASE_URL, never commit
+.env
+.env.local
+.env.*.local

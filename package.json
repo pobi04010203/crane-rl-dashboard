@@ -5,14 +5,14 @@
   "scripts": {
     "test": "node --check curriculum_runs/crane_script.js && node --check curriculum_runs/smoke_async.js && node curriculum_runs/smoke_async.js",
     "serve": "python3 app.py",
-    "train:pytorch-mappo": "python3 -m python_mappo.train --episodes 150 --outdir python_mappo/outputs",
-    "eval:pytorch-mappo": "python3 -m python_mappo.evaluate --model python_mappo/outputs/pytorch_mappo_model.pt --seed-start 201 --seed-count 30",
-    "experiment:pytorch-mappo": "python3 -m python_mappo.experiments --episodes 300 500 --outroot python_mappo/outputs_experiments",
-    "sweep:pytorch-reward": "python3 -m python_mappo.reward_sweep --episodes 120 --outroot python_mappo/outputs_sweep",
-    "auto-reward": "python3 -m python_mappo.auto_reward_opt --layout site.json --n-trials 30 --outroot python_mappo/auto_reward_runs",
-    "repeat:pytorch-mappo": "python3 -m python_mappo.repeated_validation --episodes 120 --outroot python_mappo/outputs_repeated",
-    "curriculum:pytorch-mappo": "python3 -m python_mappo.curriculum --episodes 60 90 120 --outdir python_mappo/outputs_curriculum",
-    "curriculum:stabilize": "python3 -m python_mappo.curriculum --episodes 90 150 210 --outdir python_mappo/outputs_curriculum_stable"
+    "train:pytorch-mappo": "python3 -m rl_trainer.train --episodes 150 --outdir rl_trainer/outputs",
+    "eval:pytorch-mappo": "python3 -m rl_trainer.evaluate --model rl_trainer/outputs/pytorch_mappo_model.pt --seed-start 201 --seed-count 30",
+    "experiment:pytorch-mappo": "python3 -m rl_trainer.experiments --episodes 300 500 --outroot rl_trainer/outputs_experiments",
+    "sweep:pytorch-reward": "python3 -m rl_trainer.reward_sweep --episodes 120 --outroot rl_trainer/outputs_sweep",
+    "auto-reward": "python3 -m rl_trainer.auto_reward_opt --layout rl_trainer/site_example.json --n-trials 30 --outroot rl_trainer/auto_reward_runs",
+    "repeat:pytorch-mappo": "python3 -m rl_trainer.repeated_validation --episodes 120 --outroot rl_trainer/outputs_repeated",
+    "curriculum:pytorch-mappo": "python3 -m rl_trainer.curriculum --episodes 60 90 120 --outdir rl_trainer/outputs_curriculum",
+    "curriculum:stabilize": "python3 -m rl_trainer.curriculum --episodes 90 150 210 --outdir rl_trainer/outputs_curriculum_stable"
   },
   "keywords": [],
   "author": "",

@@ -1,55 +1,22 @@
-# PyTorch MAPPO engine
+# python_mappo Compatibility Folder
 
-별도 학습 엔진입니다. 현재 `index.html` 브라우저 대시보드는 브라우저 Q-learning/browser-light MAPPO 학습 엔진 없이 PyTorch MAPPO 결과 시각화·비교·replay 용도로만 유지합니다.
+이 폴더는 과거 `python_mappo.*` import/실행 경로를 유지하기 위한 wrapper와 기존 실험 산출물을 보관합니다.
 
-## 실행
+새 소스 위치:
 
-```bash
-cd /root/crane_rl_dashboard
-python3 -m python_mappo.train --episodes 150 --outdir python_mappo/outputs
-```
+- `crane_core/`: 환경, scorer, 시나리오
+- `crane_db/`: 저장 계층
+- `rl_trainer/`: MAPPO 학습과 reward search
+- `game_irl/`: 사람 풀이와 IRL
 
-기본 seed split은 curriculum 학습과 동일한 방식입니다.
-
-- train: `base_seed`부터 `seed_runs`개 seed 순환
-- seen: `101–110`
-- validation: `201–220`
-- unseen/test: `301–330`
-
-단일 학습도 curriculum과 동일하게 validation-aware checkpoint selection을 사용합니다.
-
-```text
-score =
-0.3 * seen_makespan
-+ 0.7 * validation_makespan
-+ 2.0 * max(0, validation_mappo - validation_nearest)
-```
-
-`hardExecuted`는 환경 실행 단계에서 구조적으로 차단되어 항상 0이어야 하므로 checkpoint score에는 포함하지 않습니다.
-
-결과:
-
-- `python_mappo/outputs/pytorch_mappo_model.pt`
-- `python_mappo/outputs/pytorch_mappo_validation_result.json`
-
-## 평가만 실행
+기존 명령은 계속 동작합니다.
 
 ```bash
-python3 -m python_mappo.evaluate \
-  --model python_mappo/outputs/pytorch_mappo_model.pt \
-  --seed-start 201 --seed-count 30
+python -m python_mappo.train
 ```
 
-## 현재 범위
+새 작업은 아래처럼 새 패키지 경로를 사용하세요.
 
-- Stage-1 3 cranes / 24 lifts
-- action = Candidate-K slot
-- type-shared actor
-- centralized critic
-- hard interference: actual lifting radius overlap은 실행 불가 처리
-- soft interference: dashboard crane working radius overlap은 reward shaping
-- deterministic greedy evaluation
-
-## 산출물 보관
-
-학습 결과와 모델 checkpoint 보관 기준은 `ARTIFACT_POLICY.md`를 따른다.
+```bash
+python -m rl_trainer.train
+```

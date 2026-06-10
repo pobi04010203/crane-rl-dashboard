@@ -1,13 +1,57 @@
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from http.cookies import SimpleCookie
 from collections import deque
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 import os, sys, json, time, subprocess, threading, urllib.parse, urllib.request, urllib.error, hmac
 import yaml
 
 ROOT = Path(__file__).resolve().parent
 os.chdir(ROOT)
+
+
+def _load_dotenv():
+    """Load KEY=VALUE pairs from .env (then .env.local) into os.environ.
+    Existing env vars win — useful so Render's dashboard values keep taking
+    precedence and the local .env doesn't accidentally override production.
+    Minimal parser: no shell interpolation, no multi-line. Supports
+    `#` comments, blank lines, optional `export ` prefix, and surrounding
+    single/double quotes around the value."""
+    for name in ('.env', '.env.local'):
+        path = ROOT / name
+        if not path.exists():
+            continue
+        try:
+            text = path.read_text(encoding='utf-8')
+        except OSError:
+            continue
+        for raw in text.splitlines():
+            line = raw.strip()
+            if not line or line.startswith('#'):
+                continue
+            if line.startswith('export '):
+                line = line[7:].lstrip()
+            if '=' not in line:
+                continue
+            k, _, v = line.partition('=')
+            k = k.strip()
+            v = v.strip()
+            if (len(v) >= 2) and ((v[0] == v[-1] == '"') or (v[0] == v[-1] == "'")):
+                v = v[1:-1]
+            if not k or k in os.environ:
+                continue
+            os.environ[k] = v
+
+
+_load_dotenv()
+WEB_ROOT = ROOT / 'web'
+TRAINER_ROOT = ROOT / 'rl_trainer'
+LEGACY_MAPPO_ROOT = ROOT / 'python_mappo'
+TRAINER_CONFIG_PATH = TRAINER_ROOT / 'config.yaml'
+TRAINER_DASHBOARD_RUNS = TRAINER_ROOT / 'dashboard_runs'
+TRAINER_AUTO_REWARD_RUNS = TRAINER_ROOT / 'auto_reward_runs'
+AUTO_REWARD_RUN_ROOTS = (TRAINER_AUTO_REWARD_RUNS, LEGACY_MAPPO_ROOT / 'auto_reward_runs')
 JOBS = {}
 JOBS_LOCK = threading.Lock()
 LATEST_JOB_ID = None
@@ -17,7 +61,7 @@ LATEST_AUTO_REWARD_JOB_ID = None
 # deque but progressTotal keeps counting, so the dashboard's "ep N/M" display stays right.
 PROGRESS_RETAIN = 2000
 DASHBOARD_TOKEN = os.environ.get('CRANE_DASHBOARD_TOKEN', '').strip()
-ALLOWED_STATIC_PATHS = {'/', '/index.html'}
+ALLOWED_STATIC_PATHS = {'/', '/index.html', '/hub', '/hub/', '/trainer', '/trainer/', '/game', '/game/'}
 # Public-game mode: when CRANE_PUBLIC_GAME=1, /api/game/* paths bypass the
 # token / loopback gate. Intended for Render-style public deployments where
 # anyone can play and submit. Training / model / config endpoints stay gated
@@ -71,7 +115,7 @@ def _is_loopback_client(addr) -> bool:
     host = addr[0] if addr else ''
     return _is_loopback_name(str(host).lower())
 
-def _send_json(handler, obj, status=200, extra_headers=None):
+def _send_json(handler, obj, status=200, extra_headers=None, head_only=False):
     data = json.dumps(obj, ensure_ascii=False, indent=2).encode('utf-8')
     handler.send_response(status)
     handler.send_header('Content-Type', 'application/json; charset=utf-8')
@@ -85,7 +129,18 @@ def _send_json(handler, obj, status=200, extra_headers=None):
                 handler.send_header(k, str(v))
     handler._pending_extra_headers = {}
     handler.end_headers()
-    handler.wfile.write(data)
+    if not head_only:
+        handler.wfile.write(data)
+
+
+def _send_file(handler, path: Path, content_type: str, head_only=False):
+    data = path.read_bytes()
+    handler.send_response(200)
+    handler.send_header('Content-Type', content_type)
+    handler.send_header('Content-Length', str(len(data)))
+    handler.end_headers()
+    if not head_only:
+        handler.wfile.write(data)
 
 
 def _get_public_scenarios_cached():
@@ -100,7 +155,7 @@ def _get_public_scenarios_cached():
             return _public_scenarios_cache['data']
     # Outside the lock so a slow DB call doesn't block other callers.
     try:
-        from python_mappo import storage as _storage
+        from crane_db import storage as _storage
         data = _storage.list_user_scenarios(visibility='public', with_layout=False)
     except Exception:
         data = []
@@ -170,7 +225,7 @@ def _supabase_public_user(user):
     role_years = meta.get('role_years')
     if role_kind is None and role_grade is None and role_years is None and role:
         try:
-            from python_mappo.storage import _parse_role
+            from crane_db.storage import _parse_role
             role_kind, role_grade, role_years = _parse_role(role)
         except Exception:
             pass
@@ -251,7 +306,7 @@ def _supabase_signup(email, password, display_name='', role='', email_redirect_t
     # too (lets analysts run `WHERE raw_user_meta_data->>'role_kind' = 'expert'`).
     if role and role_kind is None and role_grade is None and role_years is None:
         try:
-            from python_mappo.storage import _parse_role
+            from crane_db.storage import _parse_role
             role_kind, role_grade, role_years = _parse_role(role)
         except Exception:
             pass
@@ -606,6 +661,46 @@ def _extract_model_meta(pt_path: Path):
     return meta
 
 
+# Keys produced by `_extract_model_meta` that belong in models.hparams (static
+# training config) vs models.metrics (runtime / outcome). Anything not listed
+# here either lives in its own column (kind, label) or is dropped from the DB
+# patch — keeps the JSONB shape stable across re-extractions.
+_MODEL_HPARAM_KEYS = (
+    'num_cranes', 'num_lifts', 'configEpisodes', 'craneTypes', 'levelName',
+) + _MODEL_PLAN_CONFIG_KEYS
+_MODEL_METRIC_KEYS = (
+    'trainEpisodes', 'elapsedSec',
+    'bestMakespan', 'validationMakespan', 'unseenMakespan',
+    'autoRewardTrial', 'autoRewardScore', 'autoRewardGrade', 'autoRewardReward',
+)
+
+
+def _model_meta_to_db_patch(pt_path: Path) -> Dict:
+    """Read disk sidecars (config.yaml / validation_result / label) for a .pt
+    and return an upsert-ready patch for the models table. Stat info (size,
+    mtime) is included so the DB tracks file presence for the redeploy case."""
+    meta = _extract_model_meta(pt_path)
+    patch: Dict[str, Any] = {
+        'hparams': {k: meta[k] for k in _MODEL_HPARAM_KEYS if k in meta and meta[k] is not None},
+        'metrics': {k: meta[k] for k in _MODEL_METRIC_KEYS if k in meta and meta[k] is not None},
+    }
+    if meta.get('kind'):
+        patch['kind'] = meta['kind']
+    label = meta.get('label') or {}
+    if isinstance(label, dict):
+        if label.get('name'):
+            patch['name'] = label.get('name')
+        if label.get('memo'):
+            patch['memo'] = label.get('memo')
+    try:
+        st = pt_path.stat()
+        patch['size_bytes'] = int(st.st_size)
+        patch['file_mtime'] = datetime.fromtimestamp(st.st_mtime, tz=timezone.utc)
+    except OSError:
+        pass
+    return patch
+
+
 # Cache for _list_models. Each entry is `(pt_mtime, label_mtime_or_None, meta_dict)`.
 # Invalidated purely by mtime comparison — when either the .pt file or its
 # .label.json mtime differs from the cached value, we recompute. The label handler
@@ -621,48 +716,166 @@ def _label_mtime_ns(pt: Path):
         return None
 
 
-def _list_models():
-    base = ROOT/'python_mappo'
-    items = []
-    for pt in base.rglob('*.pt'):
-        if '__pycache__' in pt.parts:
-            continue
+def _db_row_to_model_entry(row: dict) -> dict:
+    """Reconstruct a list-shape entry from a DB row (used when the .pt is no
+    longer on disk — typically after an ephemeral-host redeploy)."""
+    rel = row.get('rel_path') or ''
+    from pathlib import PurePosixPath
+    ppath = PurePosixPath(rel)
+    meta: Dict[str, Any] = {}
+    hp = row.get('hparams') or {}
+    mt = row.get('metrics') or {}
+    if isinstance(hp, dict): meta.update(hp)
+    if isinstance(mt, dict): meta.update(mt)
+    if row.get('kind'):
+        meta['kind'] = row['kind']
+    if row.get('name') or row.get('memo'):
+        meta['label'] = {
+            'name': row.get('name') or '',
+            'memo': row.get('memo') or '',
+        }
+    mtime_int = 0
+    file_mtime = row.get('file_mtime')
+    if file_mtime:
         try:
-            rel = pt.relative_to(ROOT).as_posix()
-            st = pt.stat()
-            # Use ns-precision mtime for cache invalidation: int-seconds tied on the
-            # same-second case (common when label.json gets rewritten right after a
-            # /api/models/list). The wire value stays in integer seconds since the
-            # dashboard reads `m.mtime * 1000` to construct a JS Date.
-            pt_mtime_ns = st.st_mtime_ns
-            lb_mtime_ns = _label_mtime_ns(pt)
-            cache_key = str(pt)
-            cached = _MODEL_META_CACHE.get(cache_key)
-            if cached and cached[0] == pt_mtime_ns and cached[1] == lb_mtime_ns:
-                meta = cached[2]
-            else:
-                meta = _extract_model_meta(pt)
-                _MODEL_META_CACHE[cache_key] = (pt_mtime_ns, lb_mtime_ns, meta)
-            entry = {'path': rel, 'name': pt.name, 'dir': pt.parent.relative_to(ROOT).as_posix(), 'size': st.st_size, 'mtime': int(st.st_mtime)}
-            entry['meta'] = meta
-            items.append(entry)
+            # ISO string in TZ-aware form (we wrote it from utcnow), parse back to epoch.
+            dt = datetime.fromisoformat(str(file_mtime).replace('Z', '+00:00'))
+            mtime_int = int(dt.timestamp())
         except Exception:
+            pass
+    return {
+        'path': rel,
+        'name': ppath.name,
+        'dir': str(ppath.parent) if str(ppath.parent) != '.' else '',
+        'size': int(row.get('size_bytes') or 0),
+        'mtime': mtime_int,
+        'meta': meta,
+        'file_present': False,
+    }
+
+
+def _list_models(owner_id: Optional[str] = None):
+    """List models by merging the disk walk with the models DB table.
+
+    When `owner_id` is given the result is filtered to that user's models —
+    legacy disk-only files (which have no recorded owner) are still backfilled
+    into the DB on the way through, but they don't appear in an owner-filtered
+    view because we can't attribute them to anybody."""
+    # Step 1: walk the disk. This is still the authoritative source for files
+    # that exist right now (size, mtime) and for any model that hasn't been
+    # touched by a label / training-completion DB hook yet.
+    disk_entries: Dict[str, dict] = {}
+    for base in (TRAINER_ROOT, LEGACY_MAPPO_ROOT):
+        if not base.exists():
             continue
+        for pt in base.rglob('*.pt'):
+            if '__pycache__' in pt.parts:
+                continue
+            try:
+                rel = pt.relative_to(ROOT).as_posix()
+                st = pt.stat()
+                # Use ns-precision mtime for cache invalidation: int-seconds tied on the
+                # same-second case (common when label.json gets rewritten right after a
+                # /api/models/list). The wire value stays in integer seconds since the
+                # dashboard reads `m.mtime * 1000` to construct a JS Date.
+                pt_mtime_ns = st.st_mtime_ns
+                lb_mtime_ns = _label_mtime_ns(pt)
+                cache_key = str(pt)
+                cached = _MODEL_META_CACHE.get(cache_key)
+                if cached and cached[0] == pt_mtime_ns and cached[1] == lb_mtime_ns:
+                    meta = cached[2]
+                else:
+                    meta = _extract_model_meta(pt)
+                    _MODEL_META_CACHE[cache_key] = (pt_mtime_ns, lb_mtime_ns, meta)
+                disk_entries[rel] = {
+                    'path': rel,
+                    'name': pt.name,
+                    'dir': pt.parent.relative_to(ROOT).as_posix(),
+                    'size': st.st_size,
+                    'mtime': int(st.st_mtime),
+                    'meta': meta,
+                    'file_present': True,
+                }
+            except Exception:
+                continue
+    # Step 2: pull DB rows. After an ephemeral redeploy the disk may be empty
+    # while the DB still has every model the user labeled — those show up here
+    # with file_present=False so the UI can grey them out instead of silently
+    # dropping them. DB-provided label fields win over the on-disk sidecar so
+    # a freshly re-uploaded .pt with a stale .label.json reads the canonical
+    # user-supplied name/memo.
+    try:
+        from crane_db.storage import list_models_db
+        db_rows = list_models_db(owner_id=owner_id)
+    except Exception:
+        db_rows = []
+    items = []
+    consumed = set()
+    for row in db_rows or []:
+        rel = row.get('rel_path')
+        if not rel:
+            continue
+        consumed.add(rel)
+        if rel in disk_entries:
+            entry = disk_entries[rel]
+            if row.get('name') or row.get('memo'):
+                meta = dict(entry.get('meta') or {})
+                meta['label'] = {
+                    'name': row.get('name') or '',
+                    'memo': row.get('memo') or '',
+                }
+                entry['meta'] = meta
+            items.append(entry)
+        else:
+            items.append(_db_row_to_model_entry(row))
+    # Step 3: handle disk-only entries (no DB row yet). One-time backfill of
+    # legacy .pt files so their metadata + label survives the next redeploy
+    # even if the user never re-touches them. Owner stays NULL (unknown), so
+    # an owner-filtered view excludes them — appearing only in the global view.
+    try:
+        from crane_db.storage import upsert_model as _upsert_model
+    except Exception:
+        _upsert_model = None
+    for rel, entry in disk_entries.items():
+        if rel in consumed:
+            continue
+        if _upsert_model is not None:
+            try:
+                pt = ROOT / rel
+                _upsert_model(rel, _model_meta_to_db_patch(pt))
+            except Exception:
+                pass
+        if owner_id is None:
+            items.append(entry)
     items.sort(key=lambda x: x['mtime'], reverse=True)
     return items
 
 
-def _resolve_model_path(rel_path: str) -> Path:
+def _is_relative_to(path: Path, root: Path) -> bool:
+    try:
+        path.relative_to(root)
+        return True
+    except ValueError:
+        return False
+
+
+def _validate_model_path(rel_path: str) -> Path:
+    """Path-only validation: shape, allowed root, .pt suffix. Doesn't require
+    the file to exist on disk — used by code paths that may legitimately
+    operate on DB-only rows whose .pt was wiped by a redeploy."""
     if not rel_path:
         raise ValueError('path required')
     target = (ROOT/rel_path).resolve()
-    allowed_root = (ROOT/'python_mappo').resolve()
-    try:
-        target.relative_to(allowed_root)
-    except ValueError:
-        raise ValueError('path must be under python_mappo/')
+    allowed_roots = (TRAINER_ROOT.resolve(), LEGACY_MAPPO_ROOT.resolve())
+    if not any(_is_relative_to(target, root) for root in allowed_roots):
+        raise ValueError('path must be under rl_trainer/ or python_mappo/')
     if target.suffix != '.pt':
         raise ValueError('path must point to a .pt file')
+    return target
+
+
+def _resolve_model_path(rel_path: str) -> Path:
+    target = _validate_model_path(rel_path)
     if not target.exists():
         raise FileNotFoundError(f'model not found: {rel_path}')
     return target
@@ -752,6 +965,51 @@ def _reader(job_id, proc):
                     job['message'] = '보상 계수 자동 탐색 종료: best.json을 찾지 못함'
                 else:
                     job['message'] = '학습 종료: 결과 JSON을 찾지 못함'
+            # Snapshot fields under the lock; do the DB writes outside it.
+            mode = job.get('mode')
+            outdir_rel = job.get('outdir')
+            owner_id = job.get('ownerId')
+            stop_requested = bool(job.get('stopRequested'))
+            best_score = job.get('bestScore')
+            best_trial = job.get('bestTrial')
+            best_reward = job.get('bestReward')
+            result_exists = job['resultExists']
+        # ---- DB sync (best-effort; never fail the reader thread on DB error) ----
+        try:
+            outdir_abs = (ROOT / outdir_rel) if outdir_rel else None
+            if mode in ('train', 'curriculum') and outdir_abs and outdir_abs.exists():
+                # Mirror every .pt produced by this run into models. owner_id
+                # comes from whoever started the job; subsequent labeling adds
+                # name/memo without touching ownership.
+                from crane_db.storage import upsert_model
+                for pt in outdir_abs.rglob('*.pt'):
+                    if '__pycache__' in pt.parts:
+                        continue
+                    try:
+                        rel_path = pt.relative_to(ROOT).as_posix()
+                        patch = _model_meta_to_db_patch(pt)
+                        if owner_id:
+                            patch['owner_id'] = owner_id
+                        upsert_model(rel_path, patch)
+                    except Exception:
+                        continue
+            elif mode == 'auto_reward':
+                from crane_db.storage import upsert_auto_reward_run
+                if stop_requested:
+                    status = 'stopped'
+                elif result_exists:
+                    status = 'done'
+                else:
+                    status = 'failed'
+                upsert_auto_reward_run(job_id, {
+                    'status': status,
+                    'best_score': best_score,
+                    'best_trial': best_trial,
+                    'best_reward': best_reward if isinstance(best_reward, (dict, list)) else None,
+                    'finished_at': datetime.now(tz=timezone.utc),
+                })
+        except Exception:
+            pass
 
 class Handler(SimpleHTTPRequestHandler):
     def end_headers(self):
@@ -845,7 +1103,7 @@ class Handler(SimpleHTTPRequestHandler):
                     except SupabaseAuthError:
                         user = None
         elif token:
-            from python_mappo.storage import load_auth_session
+            from crane_db.storage import load_auth_session
             user = load_auth_session(token)
         self._current_user_cache = user
         return user
@@ -886,14 +1144,35 @@ class Handler(SimpleHTTPRequestHandler):
         )
         return False
 
+    def do_HEAD(self):
+        parsed = urllib.parse.urlparse(self.path)
+        if parsed.path in ALLOWED_STATIC_PATHS:
+            return _send_file(self, WEB_ROOT / 'index.html', 'text/html; charset=utf-8', head_only=True)
+        if parsed.path.startswith('/api/'):
+            return _send_json(
+                self,
+                {'ok': False, 'message': 'HEAD is not supported for API endpoints'},
+                405,
+                extra_headers={'Allow': 'GET, POST, PUT, DELETE'},
+                head_only=True,
+            )
+        return _send_json(
+            self,
+            {'ok': False, 'message': 'static file access is restricted'},
+            403,
+            head_only=True,
+        )
+
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
         if parsed.path.startswith('/api/') and not self._require_api_access():
             return
         if parsed.path == '/api/auth/me':
             return self._handle_auth_me()
+        if parsed.path == '/api/profile':
+            return self._handle_profile_get()
         if parsed.path == '/api/config':
-            cfg = _read_yaml(ROOT/'python_mappo'/'config.yaml')
+            cfg = _read_yaml(TRAINER_CONFIG_PATH)
             return _send_json(self, cfg)
         if parsed.path == '/api/auto-reward/status':
             return self._handle_auto_reward_status(parsed)
@@ -924,7 +1203,22 @@ class Handler(SimpleHTTPRequestHandler):
             job['progressTotal'] = progress_total
             return _send_json(self, {'ok': True, 'job': job})
         if parsed.path == '/api/models/list':
-            return _send_json(self, {'ok': True, 'models': _list_models()})
+            # owner=me filters to the caller's own models; owner=<uuid> is
+            # admin-only (the rglob also walks every user's outputs, so we
+            # can't safely honor an arbitrary UUID for non-admin callers).
+            qs = urllib.parse.parse_qs(parsed.query)
+            owner = (qs.get('owner', [''])[0] or '').strip()
+            owner_id = None
+            if owner == 'me':
+                user = self._current_user()
+                if not user or not user.get('id'):
+                    return _send_json(self, {'ok': False, 'message': '로그인이 필요합니다.'}, 401)
+                owner_id = str(user.get('id'))
+            elif owner:
+                if not self._is_admin_request():
+                    return _send_json(self, {'ok': False, 'message': '관리자만 다른 사용자 필터를 사용할 수 있습니다.'}, 403)
+                owner_id = owner
+            return _send_json(self, {'ok': True, 'models': _list_models(owner_id=owner_id)})
         if parsed.path == '/api/game/scenarios':
             return self._handle_game_scenarios(parsed)
         if parsed.path == '/api/game/scenarios/custom':
@@ -947,8 +1241,14 @@ class Handler(SimpleHTTPRequestHandler):
             return self._handle_game_irl_artifact_get(parsed)
         if parsed.path == '/api/game/preferences':
             return self._handle_game_preferences_get(parsed)
+        if parsed.path == '/api/admin/db/snapshot':
+            return self._handle_admin_db_snapshot(parsed)
+        if parsed.path == '/api/admin/db/users':
+            return self._handle_admin_db_users(parsed)
+        if parsed.path == '/api/admin/db/scenarios':
+            return self._handle_admin_db_scenarios(parsed)
         if parsed.path in ALLOWED_STATIC_PATHS:
-            return super().do_GET()
+            return _send_file(self, WEB_ROOT / 'index.html', 'text/html; charset=utf-8')
         if parsed.path.startswith('/api/'):
             return _send_json(self, {'ok': False, 'message': 'unknown endpoint'}, 404)
         return _send_json(self, {'ok': False, 'message': 'static file access is restricted'}, 403)
@@ -965,6 +1265,10 @@ class Handler(SimpleHTTPRequestHandler):
             return self._handle_game_irl_artifact_delete(parsed)
         if parsed.path == '/api/game/scenarios/custom':
             return self._handle_user_scenario_delete(parsed)
+        if parsed.path == '/api/admin/db/scenarios':
+            return self._handle_admin_db_scenario_delete(parsed)
+        if parsed.path == '/api/models':
+            return self._handle_model_delete(parsed)
         if parsed.path.startswith('/api/'):
             return _send_json(self, {'ok': False, 'message': 'unknown endpoint'}, 404)
         return _send_json(self, {'ok': False, 'message': 'not found'}, 404)
@@ -975,6 +1279,10 @@ class Handler(SimpleHTTPRequestHandler):
             return
         if parsed.path == '/api/game/scenarios/custom':
             return self._handle_user_scenario_put(parsed)
+        if parsed.path == '/api/admin/db/scenarios':
+            return self._handle_admin_db_scenario_patch(parsed)
+        if parsed.path == '/api/profile':
+            return self._handle_profile_put()
         if parsed.path.startswith('/api/'):
             return _send_json(self, {'ok': False, 'message': 'unknown endpoint'}, 404)
         return _send_json(self, {'ok': False, 'message': 'not found'}, 404)
@@ -1024,6 +1332,30 @@ class Handler(SimpleHTTPRequestHandler):
         _send_json(self, {'ok': False, 'message': f'다른 사용자의 {label}입니다.'}, 403)
         return False
 
+    def _resolve_game_scenario_access(self, scenario_id, share_code=''):
+        """Resolve a scenario while enforcing visibility for user-created IDs."""
+        from crane_core.scenarios import get_scenario
+
+        scenario_id = str(scenario_id or '').strip()
+        if not scenario_id:
+            return None, ('scenario_id required', 400)
+        if not scenario_id.startswith('usr_'):
+            scen = get_scenario(scenario_id)
+            return (scen, None) if scen else (None, (f'unknown scenario: {scenario_id}', 404))
+
+        from crane_db import storage as _storage
+        custom = _storage.get_user_scenario(scenario_id)
+        if not custom:
+            return None, (f'unknown scenario: {scenario_id}', 404)
+        user = self._current_user()
+        is_owner = bool(user and str(custom.get('owner_id') or '') == str(user.get('id') or ''))
+        supplied_share = str(share_code or '').strip()
+        stored_share = str(custom.get('share_code') or '')
+        has_share = bool(supplied_share and stored_share and hmac.compare_digest(supplied_share, stored_share))
+        if custom.get('visibility') != 'public' and not is_owner and not has_share:
+            return None, ('비공개 시나리오입니다. 공유 코드가 필요합니다.', 403)
+        return _storage.user_scenario_to_play_format(custom), None
+
     def do_POST(self):
         global LATEST_JOB_ID
         if self.path.startswith('/api/') and not self._require_api_access():
@@ -1036,6 +1368,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self._handle_auth_logout()
         if self.path == '/api/auth/resend':
             return self._handle_auth_resend()
+        if self.path == '/api/profile/migrate':
+            return self._handle_profile_migrate()
         if self.path == '/api/plan/run':
             return self._handle_plan_run()
         if self.path == '/api/score-schedule':
@@ -1080,7 +1414,7 @@ class Handler(SimpleHTTPRequestHandler):
             running = _running_job_snapshot()
             if running:
                 return _send_json(self, {'ok': False, 'message': f"이미 실행 중인 job이 있습니다: {running.get('jobId')}", 'job': running}, 409)
-            cfg = _read_yaml(ROOT/'python_mappo'/'config.yaml')
+            cfg = _read_yaml(TRAINER_CONFIG_PATH)
             for key in ['num_cranes','num_lifts','fixed_duration','setup_time','teardown_time','crane_radius','lift_setup_inner_fraction','lift_setup_area_rings','lift_setup_area_angles','candidate_k','max_steps','base_seed','seed_runs','seen_seed_start','seen_seed_count','validation_seed_start','validation_seed_count','unseen_seed_start','unseen_seed_count','site_width','site_height']:
                 if key in payload and payload[key] not in (None, ''):
                     cfg[key] = int(payload[key]) if key not in ['fixed_duration','setup_time','teardown_time','crane_radius','lift_setup_inner_fraction','site_width','site_height'] else float(payload[key])
@@ -1110,11 +1444,11 @@ class Handler(SimpleHTTPRequestHandler):
             if 'anchor_jitter' in payload and payload['anchor_jitter'] not in (None, ''):
                 cfg['anchor_jitter'] = float(payload['anchor_jitter'])
             job_id = time.strftime('run_%Y%m%d_%H%M%S')
-            outdir = ROOT/'python_mappo'/'dashboard_runs'/job_id
+            outdir = TRAINER_DASHBOARD_RUNS / job_id
             outdir.mkdir(parents=True, exist_ok=True)
             cfg_path = outdir/'config.yaml'
             _write_yaml(cfg_path, cfg)
-            cmd = [sys.executable,'-u','-m','python_mappo.train','--config',str(cfg_path),'--episodes',str(cfg['train_episodes']),'--outdir',str(outdir),'--validation-start',str(cfg.get('validation_seed_start',201)),'--validation-count',str(cfg.get('validation_seed_count',20)),'--unseen-start',str(cfg.get('unseen_seed_start',301)),'--unseen-count',str(cfg.get('unseen_seed_count',30)),'--final-eval-max','1','--skip-final-checkpoint-eval']
+            cmd = [sys.executable,'-u','-m','rl_trainer.train','--config',str(cfg_path),'--episodes',str(cfg['train_episodes']),'--outdir',str(outdir),'--validation-start',str(cfg.get('validation_seed_start',201)),'--validation-count',str(cfg.get('validation_seed_count',20)),'--unseen-start',str(cfg.get('unseen_seed_start',301)),'--unseen-count',str(cfg.get('unseen_seed_count',30)),'--final-eval-max','1','--skip-final-checkpoint-eval']
             init_model = payload.get('initModelPath')
             if init_model:
                 try:
@@ -1127,7 +1461,7 @@ class Handler(SimpleHTTPRequestHandler):
             proc = subprocess.Popen(cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
             result_path = outdir/'pytorch_mappo_validation_result.json'
             with JOBS_LOCK:
-                JOBS[job_id] = {'jobId': job_id, 'running': True, 'exitCode': None, 'startedAt': time.time(), 'command': ' '.join(cmd), 'outdir': str(outdir.relative_to(ROOT)), 'resultPath': str(result_path.relative_to(ROOT)), 'resultExists': False, 'message': '학습 실행 중', 'log': deque(maxlen=300), 'progress': deque(maxlen=PROGRESS_RETAIN), 'progressTotal': 0, 'mode': 'train', 'process': proc}
+                JOBS[job_id] = {'jobId': job_id, 'running': True, 'exitCode': None, 'startedAt': time.time(), 'command': ' '.join(cmd), 'outdir': str(outdir.relative_to(ROOT)), 'resultPath': str(result_path.relative_to(ROOT)), 'resultExists': False, 'message': '학습 실행 중', 'log': deque(maxlen=300), 'progress': deque(maxlen=PROGRESS_RETAIN), 'progressTotal': 0, 'mode': 'train', 'process': proc, 'ownerId': (self._current_user() or {}).get('id')}
                 LATEST_JOB_ID = job_id
                 response = _job_response_snapshot(JOBS[job_id])
             threading.Thread(target=_reader, args=(job_id, proc), daemon=True).start()
@@ -1197,10 +1531,21 @@ class Handler(SimpleHTTPRequestHandler):
             if isinstance(anchor, str):
                 anchor = anchor.lower() not in ('0', 'false', 'no', 'off')
             anchor_jitter = float(payload.get('anchor_jitter') or payload.get('anchorJitter') or 5.0)
+            pruner_raw = (payload.get('pruner') or '').strip().lower()
+            if pruner_raw not in ('none', 'median', 'hyperband'):
+                pruner_raw = 'median' if bool(payload.get('pruning') or payload.get('usePruning')) else 'none'
+            pruner_kind = pruner_raw
+            sampler_raw = (payload.get('sampler') or '').strip().lower()
+            sampler_kind = sampler_raw if sampler_raw in ('tpe', 'botorch') else 'tpe'
+            try:
+                eval_seeds = max(1, int(payload.get('eval_seeds') or payload.get('evalSeeds') or 1))
+            except (TypeError, ValueError):
+                eval_seeds = 1
+            warm_start = bool(payload.get('warm_start') or payload.get('warmStart'))
             job_id = time.strftime('auto_reward_%Y%m%d_%H%M%S')
-            outroot = ROOT/'python_mappo'/'auto_reward_runs'/job_id
+            outroot = TRAINER_AUTO_REWARD_RUNS / job_id
             outroot.mkdir(parents=True, exist_ok=True)
-            cfg = _read_yaml(ROOT/'python_mappo'/'config.yaml')
+            cfg = _read_yaml(TRAINER_CONFIG_PATH)
             for key in ['fixed_duration','setup_time','teardown_time','crane_radius','lift_setup_inner_fraction','lift_setup_area_rings','lift_setup_area_angles','candidate_k','site_width','site_height']:
                 if key in payload and payload[key] not in (None, ''):
                     cfg[key] = int(payload[key]) if key in ['candidate_k','lift_setup_area_rings','lift_setup_area_angles'] else float(payload[key])
@@ -1225,7 +1570,7 @@ class Handler(SimpleHTTPRequestHandler):
                 json.dump(layout_doc, f, ensure_ascii=False, indent=2)
 
             cmd = [
-                sys.executable, '-u', '-m', 'python_mappo.auto_reward_opt',
+                sys.executable, '-u', '-m', 'rl_trainer.auto_reward_opt',
                 '--layout', str(layout_path),
                 '--config', str(cfg_path),
                 '--n-trials', str(n_trials),
@@ -1236,6 +1581,14 @@ class Handler(SimpleHTTPRequestHandler):
             ]
             if not anchor:
                 cmd.append('--no-anchor')
+            if pruner_kind != 'none':
+                cmd += ['--pruner', pruner_kind]
+            if sampler_kind != 'tpe':
+                cmd += ['--sampler', sampler_kind]
+            if eval_seeds > 1:
+                cmd += ['--eval-seeds', str(eval_seeds)]
+            if warm_start:
+                cmd.append('--warm-start')
             search_space = payload.get('search_space') or payload.get('searchSpace')
             if isinstance(search_space, dict) and search_space:
                 search_path = outroot/'search_space.json'
@@ -1248,11 +1601,38 @@ class Handler(SimpleHTTPRequestHandler):
                 with open(weights_path, 'w', encoding='utf-8') as f:
                     json.dump(score_weights, f, ensure_ascii=False, indent=2)
                 cmd += ['--score-weights', str(weights_path)]
+            irl_prior_ref = (payload.get('irl_prior') or payload.get('irlPrior') or '').strip()
+            irl_prior_path = None
+            if irl_prior_ref:
+                if irl_prior_ref.startswith('pg:'):
+                    from crane_db.storage import load_irl_artifact
+                    prior_doc = load_irl_artifact(irl_prior_ref)
+                    if prior_doc is None:
+                        return _send_json(self, {'ok': False, 'message': f'IRL prior not found: {irl_prior_ref}'}, 404)
+                    irl_prior_path = outroot / 'irl_prior.json'
+                    with open(irl_prior_path, 'w', encoding='utf-8') as f:
+                        json.dump(prior_doc, f, ensure_ascii=False, indent=2)
+                else:
+                    candidate = (ROOT / irl_prior_ref).resolve()
+                    allowed_prior_root = (ROOT / 'irl_priors').resolve()
+                    if not _is_relative_to(candidate, allowed_prior_root):
+                        return _send_json(self, {'ok': False, 'message': 'IRL prior 파일은 irl_priors/ 아래에 있어야 합니다.'}, 400)
+                    if not candidate.exists():
+                        return _send_json(self, {'ok': False, 'message': f'IRL prior file not found: {irl_prior_ref}'}, 404)
+                    irl_prior_path = candidate
+                cmd += ['--irl-prior', str(irl_prior_path)]
+                margin_raw = payload.get('irl_prior_margin', payload.get('irlPriorMargin', 0.25))
+                try:
+                    margin = max(0.0, float(margin_raw))
+                except (TypeError, ValueError):
+                    margin = 0.25
+                cmd += ['--irl-prior-margin', str(margin)]
             if payload.get('device'):
                 cmd += ['--device', str(payload.get('device'))]
 
             proc = subprocess.Popen(cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
             result_path = outroot/'best.json'
+            owner_id = (self._current_user() or {}).get('id')
             with JOBS_LOCK:
                 JOBS[job_id] = {
                     'jobId': job_id,
@@ -1273,10 +1653,33 @@ class Handler(SimpleHTTPRequestHandler):
                     'anchor': bool(anchor),
                     'anchorJitter': anchor_jitter,
                     'layoutPath': str(layout_path.relative_to(ROOT)),
+                    'irlPrior': irl_prior_ref or None,
+                    'pruner': pruner_kind,
+                    'sampler': sampler_kind,
+                    'evalSeeds': eval_seeds,
+                    'warmStart': warm_start,
                     'process': proc,
+                    'ownerId': owner_id,
                 }
                 LATEST_AUTO_REWARD_JOB_ID = job_id
                 response = _job_response_snapshot(JOBS[job_id])
+            # Record the study row with its inputs so the run is visible in the
+            # DB-backed history even if the process never finishes (Render kill,
+            # OOM, etc.). status flips to done/failed/stopped in _reader.
+            try:
+                from crane_db.storage import upsert_auto_reward_run
+                upsert_auto_reward_run(job_id, {
+                    'owner_id': owner_id,
+                    'status': 'running',
+                    'n_trials': n_trials,
+                    'episodes': episodes,
+                    'layout': layout_doc,
+                    'search_space': search_space if isinstance(search_space, dict) else None,
+                    'score_weights': score_weights if isinstance(score_weights, dict) else None,
+                    'irl_prior_ref': irl_prior_ref or None,
+                })
+            except Exception:
+                pass
             threading.Thread(target=_reader, args=(job_id, proc), daemon=True).start()
             return _send_json(self, {'ok': True, 'job': response})
         except Exception as e:
@@ -1335,18 +1738,141 @@ class Handler(SimpleHTTPRequestHandler):
         try:
             n = int(self.headers.get('Content-Length', '0'))
             payload = json.loads(self.rfile.read(n).decode('utf-8') or '{}')
-            target = _resolve_model_path(payload.get('path'))
+            # Path-only validation so labels can still be edited when the .pt is
+            # gone (ephemeral-disk redeploy left a DB row but no file). If the
+            # file is missing we further require an existing DB row before
+            # accepting the update — otherwise a stray path could create an
+            # orphan row.
+            target = _validate_model_path(payload.get('path'))
+            rel_path = target.relative_to(ROOT).as_posix()
+            file_present = target.exists()
+            db_row = None
+            if not file_present:
+                try:
+                    from crane_db.storage import get_model
+                    db_row = get_model(rel_path)
+                except Exception:
+                    db_row = None
+                if db_row is None:
+                    return _send_json(
+                        self,
+                        {'ok': False, 'message': f'model not found: {rel_path}'},
+                        404,
+                    )
             label_path = target.with_suffix('.label.json')
             name = str(payload.get('name', '') or '').strip()
             memo = str(payload.get('memo', '') or '').strip()
             if not name and not memo:
-                if label_path.exists():
+                if file_present and label_path.exists():
                     label_path.unlink()
-                return _send_json(self, {'ok': True, 'cleared': True})
+                try:
+                    from crane_db.storage import upsert_model
+                    # Don't drop the DB row — keep training metadata, just clear
+                    # the user-supplied label fields.
+                    upsert_model(rel_path, {'name': None, 'memo': None})
+                except Exception:
+                    pass
+                return _send_json(self, {'ok': True, 'cleared': True, 'file_present': file_present})
             data = {'name': name, 'memo': memo, 'updatedAt': int(time.time())}
-            with open(label_path, 'w', encoding='utf-8') as f:
-                json.dump(data, f, ensure_ascii=False, indent=2)
-            return _send_json(self, {'ok': True, 'label': data})
+            if file_present:
+                with open(label_path, 'w', encoding='utf-8') as f:
+                    json.dump(data, f, ensure_ascii=False, indent=2)
+            # Mirror to the DB so the label + extracted training metadata
+            # survive an ephemeral-disk redeploy. First-time labeling on a
+            # present file also backfills hparams + metrics from the on-disk
+            # sidecars; for missing files the existing DB row's metadata is
+            # left intact (only name/memo change).
+            try:
+                from crane_db.storage import upsert_model
+                if file_present:
+                    patch = _model_meta_to_db_patch(target)
+                else:
+                    patch = {}
+                patch['name'] = name or None
+                patch['memo'] = memo or None
+                upsert_model(rel_path, patch)
+            except Exception:
+                pass
+            return _send_json(self, {'ok': True, 'label': data, 'file_present': file_present})
+        except (ValueError, FileNotFoundError) as e:
+            return _send_json(self, {'ok': False, 'message': str(e)}, 400)
+        except Exception as e:
+            return _send_json(self, {'ok': False, 'message': str(e)}, 500)
+
+    def _handle_model_delete(self, parsed):
+        """Two modes, each tied to a specific file-presence state:
+
+          ?path=X                  → file must be ABSENT. Drops the DB row only
+                                     (use to clean up rows whose .pt was wiped
+                                     by an ephemeral-disk redeploy).
+          ?path=X&include_file=1   → file must be PRESENT. Deletes the .pt, its
+                                     .label.json sidecar, AND the DB row.
+
+        Each mode 409s on the wrong state so the caller can't accidentally
+        delete metadata for a file that still exists, or vice versa. Path
+        validation: must be under rl_trainer/ or python_mappo/ with .pt suffix."""
+        try:
+            qs = urllib.parse.parse_qs(parsed.query)
+            rel_in = (qs.get('path', [''])[0] or '').strip()
+            include_file = (qs.get('include_file', ['0'])[0] or '0').lower() in ('1', 'true', 'yes', 'on')
+            if not rel_in:
+                # Allow JSON body for symmetry with the label endpoint.
+                n = int(self.headers.get('Content-Length', '0') or 0)
+                if n:
+                    body = json.loads(self.rfile.read(n).decode('utf-8') or '{}')
+                    rel_in = str(body.get('path') or '').strip()
+                    if not include_file:
+                        include_file = bool(body.get('include_file') or body.get('includeFile'))
+            target = _validate_model_path(rel_in)
+            rel_path = target.relative_to(ROOT).as_posix()
+            file_exists = target.exists()
+            from crane_db.storage import delete_model_db
+            if include_file:
+                if not file_exists:
+                    return _send_json(
+                        self,
+                        {'ok': False, 'message': '파일이 이미 디스크에 없습니다. include_file 없이 호출해 DB 행만 삭제하세요.'},
+                        409,
+                    )
+                # Delete the .pt first — if this fails we want to leave the DB
+                # row intact so the user can retry rather than have a half-done
+                # state with no record of the model.
+                try:
+                    target.unlink()
+                except OSError as e:
+                    return _send_json(self, {'ok': False, 'message': f'파일 삭제 실패: {e}'}, 500)
+                try:
+                    lp = target.with_suffix('.label.json')
+                    if lp.exists():
+                        lp.unlink()
+                except Exception:
+                    pass
+                # Invalidate the in-memory model meta cache for this file so the
+                # next /api/models/list doesn't return a stale entry.
+                try:
+                    _MODEL_META_CACHE.pop(str(target), None)
+                except Exception:
+                    pass
+                delete_model_db(rel_path)  # row may not exist yet (legacy); harmless
+                return _send_json(self, {'ok': True, 'deleted': rel_path, 'file_deleted': True})
+            # DB-row-only path.
+            if file_exists:
+                return _send_json(
+                    self,
+                    {'ok': False, 'message': '파일이 디스크에 존재합니다. DB 행을 삭제해도 다음 조회 때 다시 인덱싱됩니다. 파일까지 지우려면 include_file=1 로 호출하세요.'},
+                    409,
+                )
+            removed = delete_model_db(rel_path)
+            if not removed:
+                return _send_json(self, {'ok': False, 'message': f'no DB row for: {rel_path}'}, 404)
+            # Sweep any orphan .label.json next to the (missing) .pt — best-effort.
+            try:
+                lp = target.with_suffix('.label.json')
+                if lp.exists():
+                    lp.unlink()
+            except Exception:
+                pass
+            return _send_json(self, {'ok': True, 'deleted': rel_path, 'file_deleted': False})
         except (ValueError, FileNotFoundError) as e:
             return _send_json(self, {'ok': False, 'message': str(e)}, 400)
         except Exception as e:
@@ -1361,7 +1887,7 @@ class Handler(SimpleHTTPRequestHandler):
             running = _running_job_snapshot()
             if running:
                 return _send_json(self, {'ok': False, 'message': f"이미 실행 중인 job이 있습니다: {running.get('jobId')}", 'job': running}, 409)
-            cfg = _read_yaml(ROOT/'python_mappo'/'config.yaml')
+            cfg = _read_yaml(TRAINER_CONFIG_PATH)
             for key in ['fixed_duration','setup_time','teardown_time','crane_radius','lift_setup_inner_fraction','lift_setup_area_rings','lift_setup_area_angles','candidate_k','base_seed','seed_runs','seen_seed_start','seen_seed_count','validation_seed_start','validation_seed_count','unseen_seed_start','unseen_seed_count','site_width','site_height']:
                 if key in payload and payload[key] not in (None, ''):
                     cfg[key] = int(payload[key]) if key not in ['fixed_duration','setup_time','teardown_time','crane_radius','lift_setup_inner_fraction','site_width','site_height'] else float(payload[key])
@@ -1391,11 +1917,11 @@ class Handler(SimpleHTTPRequestHandler):
                 episodes_per_level.append(int(lv.get('episodes') or 60))
             cfg['curriculum_levels'] = normalized_levels
             job_id = time.strftime('run_curriculum_%Y%m%d_%H%M%S')
-            outdir = ROOT/'python_mappo'/'dashboard_runs'/job_id
+            outdir = TRAINER_DASHBOARD_RUNS / job_id
             outdir.mkdir(parents=True, exist_ok=True)
             cfg_path = outdir/'config.yaml'
             _write_yaml(cfg_path, cfg)
-            cmd = [sys.executable,'-u','-m','python_mappo.curriculum',
+            cmd = [sys.executable,'-u','-m','rl_trainer.curriculum',
                    '--config', str(cfg_path),
                    '--episodes'] + [str(e) for e in episodes_per_level] + [
                    '--outdir', str(outdir),
@@ -1411,7 +1937,7 @@ class Handler(SimpleHTTPRequestHandler):
             proc = subprocess.Popen(cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
             result_path = outdir/'curriculum_mappo_result.json'
             with JOBS_LOCK:
-                JOBS[job_id] = {'jobId': job_id, 'running': True, 'exitCode': None, 'startedAt': time.time(), 'command': ' '.join(cmd), 'outdir': str(outdir.relative_to(ROOT)), 'resultPath': str(result_path.relative_to(ROOT)), 'resultExists': False, 'message': '커리큘럼 학습 실행 중', 'log': deque(maxlen=300), 'progress': deque(maxlen=PROGRESS_RETAIN), 'progressTotal': 0, 'mode': 'curriculum', 'process': proc}
+                JOBS[job_id] = {'jobId': job_id, 'running': True, 'exitCode': None, 'startedAt': time.time(), 'command': ' '.join(cmd), 'outdir': str(outdir.relative_to(ROOT)), 'resultPath': str(result_path.relative_to(ROOT)), 'resultExists': False, 'message': '커리큘럼 학습 실행 중', 'log': deque(maxlen=300), 'progress': deque(maxlen=PROGRESS_RETAIN), 'progressTotal': 0, 'mode': 'curriculum', 'process': proc, 'ownerId': (self._current_user() or {}).get('id')}
                 LATEST_JOB_ID = job_id
                 response = _job_response_snapshot(JOBS[job_id])
             threading.Thread(target=_reader, args=(job_id, proc), daemon=True).start()
@@ -1424,22 +1950,20 @@ class Handler(SimpleHTTPRequestHandler):
         """Rule-based scorer over a single schedule result.
 
         Accepts: { result: <plan/run result dict>, params?: { fixed_duration, setup_time, teardown_time, num_cranes, num_lifts }, weights?: {...} }
-        Or:      { path: 'python_mappo/.../some_result.json' }  (relative to ROOT, .json under python_mappo/)
+        Or:      { path: 'rl_trainer/.../some_result.json' }  (relative to ROOT, .json under rl_trainer/ or legacy python_mappo/)
         Returns: { ok, score: { totalScore, grade, categories, ... } }
         """
         try:
-            from python_mappo.scorer import score_schedule
+            from crane_core.scorer import score_schedule
             n = int(self.headers.get('Content-Length', '0'))
             payload = json.loads(self.rfile.read(n).decode('utf-8') or '{}')
             result = payload.get('result')
             rel_path = payload.get('path')
             if not result and rel_path:
                 target = (ROOT/rel_path).resolve()
-                allowed_root = (ROOT/'python_mappo').resolve()
-                try:
-                    target.relative_to(allowed_root)
-                except ValueError:
-                    return _send_json(self, {'ok': False, 'message': 'path must be under python_mappo/'}, 400)
+                allowed_roots = (TRAINER_ROOT.resolve(), LEGACY_MAPPO_ROOT.resolve())
+                if not any(_is_relative_to(target, root) for root in allowed_roots):
+                    return _send_json(self, {'ok': False, 'message': 'path must be under rl_trainer/ or python_mappo/'}, 400)
                 if target.suffix.lower() != '.json' or not target.exists():
                     return _send_json(self, {'ok': False, 'message': 'JSON file not found'}, 404)
                 with open(target, encoding='utf-8') as f:
@@ -1455,7 +1979,7 @@ class Handler(SimpleHTTPRequestHandler):
             # If params not provided, fall back to the active config so makespan bounds match training.
             if params is None:
                 try:
-                    cfg = _read_yaml(ROOT/'python_mappo'/'config.yaml')
+                    cfg = _read_yaml(TRAINER_CONFIG_PATH)
                     params = {'fixed_duration': cfg.get('fixed_duration'), 'setup_time': cfg.get('setup_time'), 'teardown_time': cfg.get('teardown_time')}
                 except Exception:
                     params = None
@@ -1467,8 +1991,8 @@ class Handler(SimpleHTTPRequestHandler):
 
     def _handle_plan_run(self):
         try:
-            from python_mappo.env import CraneSchedulingEnv
-            from python_mappo.mappo import MAPPOAgent
+            from crane_core.env import CraneSchedulingEnv
+            from rl_trainer.mappo import MAPPOAgent
             n = int(self.headers.get('Content-Length', '0'))
             payload = json.loads(self.rfile.read(n).decode('utf-8') or '{}')
             cranes = payload.get('cranes') or []
@@ -1487,7 +2011,7 @@ class Handler(SimpleHTTPRequestHandler):
                     return _send_json(self, {'ok': False, 'message': str(e)}, 400)
                 model = MAPPOAgent.load(str(model_path), device='cpu')
                 model_cfg = getattr(model, 'cfg', None)
-            cfg = _read_yaml(ROOT/'python_mappo'/'config.yaml')
+            cfg = _read_yaml(TRAINER_CONFIG_PATH)
             cfg['num_cranes'] = len(cranes); cfg['num_lifts'] = len(lifts)
             model_curve = None
             if model_cfg:
@@ -1537,6 +2061,56 @@ class Handler(SimpleHTTPRequestHandler):
                 'supabase_enabled': SUPABASE_AUTH_ENABLED,
                 'auth_provider': 'supabase' if SUPABASE_AUTH_ENABLED else 'local',
             })
+        except Exception as e:
+            return _send_json(self, {'ok': False, 'message': str(e)}, 500)
+
+    def _profile_user_id_or_401(self):
+        """Resolve the current user's id or send 401. Used by all /api/profile* routes."""
+        user = self._current_user()
+        if not user or not user.get('id'):
+            _send_json(self, {'ok': False, 'message': '로그인이 필요합니다.'}, 401)
+            return None
+        return str(user['id'])
+
+    def _handle_profile_get(self):
+        try:
+            user_id = self._profile_user_id_or_401()
+            if user_id is None:
+                return
+            from crane_db.storage import get_user_profile
+            return _send_json(self, {'ok': True, 'profile': get_user_profile(user_id)})
+        except Exception as e:
+            return _send_json(self, {'ok': False, 'message': str(e)}, 500)
+
+    def _handle_profile_put(self):
+        try:
+            user_id = self._profile_user_id_or_401()
+            if user_id is None:
+                return
+            payload = self._read_json_payload()
+            if payload is None:
+                return _send_json(self, {'ok': False, 'message': 'invalid JSON'}, 400)
+            from crane_db.storage import upsert_user_profile
+            profile = upsert_user_profile(user_id, payload)
+            return _send_json(self, {'ok': True, 'profile': profile})
+        except ValueError as e:
+            return _send_json(self, {'ok': False, 'message': str(e)}, 400)
+        except Exception as e:
+            return _send_json(self, {'ok': False, 'message': str(e)}, 500)
+
+    def _handle_profile_migrate(self):
+        try:
+            user_id = self._profile_user_id_or_401()
+            if user_id is None:
+                return
+            payload = self._read_json_payload()
+            if payload is None:
+                return _send_json(self, {'ok': False, 'message': 'invalid JSON'}, 400)
+            from crane_db.storage import merge_user_profile_once
+            profile = merge_user_profile_once(user_id, payload)
+            return _send_json(self, {'ok': True, 'profile': profile})
+        except ValueError as e:
+            return _send_json(self, {'ok': False, 'message': str(e)}, 400)
         except Exception as e:
             return _send_json(self, {'ok': False, 'message': str(e)}, 500)
 
@@ -1599,7 +2173,7 @@ class Handler(SimpleHTTPRequestHandler):
                     },
                     extra_headers={'Set-Cookie': headers} if headers else None,
                 )
-            from python_mappo.storage import create_auth_session, create_user
+            from crane_db.storage import create_auth_session, create_user
             user = create_user(email, password, display_name=display_name, role=role)
             token = create_auth_session(user['id'])
             return _send_json(
@@ -1628,7 +2202,7 @@ class Handler(SimpleHTTPRequestHandler):
                     {'ok': True, 'user': session.get('user'), 'auth_provider': 'supabase'},
                     extra_headers={'Set-Cookie': self._auth_session_cookie_headers(session)},
                 )
-            from python_mappo.storage import authenticate_user, create_auth_session
+            from crane_db.storage import authenticate_user, create_auth_session
             user = authenticate_user(payload.get('email') or '', payload.get('password') or '')
             if not user:
                 return _send_json(self, {'ok': False, 'message': '이메일 또는 비밀번호가 올바르지 않습니다.'}, 401)
@@ -1655,7 +2229,7 @@ class Handler(SimpleHTTPRequestHandler):
                     except SupabaseAuthError:
                         pass
             elif token:
-                from python_mappo.storage import delete_auth_session
+                from crane_db.storage import delete_auth_session
                 delete_auth_session(token)
             return _send_json(self, {'ok': True}, extra_headers={'Set-Cookie': self._auth_clear_cookie_headers()})
         except Exception as e:
@@ -1697,14 +2271,15 @@ class Handler(SimpleHTTPRequestHandler):
 
     def _handle_game_scenarios(self, parsed):
         try:
-            from python_mappo.scenarios import list_scenarios, get_scenario
+            from crane_core.scenarios import list_scenarios
             qs = urllib.parse.parse_qs(parsed.query)
             tier = qs.get('tier', [None])[0] or None
             scenario_id = qs.get('id', [None])[0] or None
             if scenario_id:
-                scen = get_scenario(scenario_id)
-                if not scen:
-                    return _send_json(self, {'ok': False, 'message': f'unknown scenario: {scenario_id}'}, 404)
+                share_code = qs.get('share', qs.get('share_code', ['']))[0] or ''
+                scen, err = self._resolve_game_scenario_access(scenario_id, share_code)
+                if err:
+                    return _send_json(self, {'ok': False, 'message': err[0]}, err[1])
                 return _send_json(self, {'ok': True, 'scenario': scen})
             # System scenarios from code + public user-created scenarios from
             # the TTL-cached helper (avoids a Postgres round-trip on every
@@ -1746,7 +2321,7 @@ class Handler(SimpleHTTPRequestHandler):
           (no params)      → list public scenarios
         """
         try:
-            from python_mappo import storage as _storage
+            from crane_db import storage as _storage
             qs = urllib.parse.parse_qs(parsed.query)
             share = (qs.get('share', [''])[0] or '').strip()
             scenario_id = (qs.get('id', [''])[0] or '').strip()
@@ -1780,7 +2355,7 @@ class Handler(SimpleHTTPRequestHandler):
 
     def _handle_user_scenario_post(self):
         try:
-            from python_mappo import storage as _storage
+            from crane_db import storage as _storage
             user = self._require_game_user()
             if not user:
                 return
@@ -1802,7 +2377,7 @@ class Handler(SimpleHTTPRequestHandler):
 
     def _handle_user_scenario_put(self, parsed):
         try:
-            from python_mappo import storage as _storage
+            from crane_db import storage as _storage
             user = self._require_game_user()
             if not user:
                 return
@@ -1830,7 +2405,7 @@ class Handler(SimpleHTTPRequestHandler):
 
     def _handle_user_scenario_delete(self, parsed):
         try:
-            from python_mappo import storage as _storage
+            from crane_db import storage as _storage
             user = self._require_game_user()
             if not user:
                 return
@@ -1847,9 +2422,103 @@ class Handler(SimpleHTTPRequestHandler):
         except Exception as e:
             return _send_json(self, {'ok': False, 'message': str(e)}, 500)
 
+    # ── Admin live-monitor endpoints (Crane Hub "실시간 모니터" panel) ──
+    # All gated by _require_admin_access — admin token or loopback. Read-only
+    # snapshot + per-table list helpers so the frontend can poll a single
+    # endpoint for counts and then drill into individual tables on demand.
+
+    def _handle_admin_db_snapshot(self, parsed):
+        if not self._require_admin_access():
+            return
+        try:
+            from crane_db import storage as _storage
+            qs = urllib.parse.parse_qs(parsed.query)
+            feed_limit = int((qs.get('feed', ['20'])[0] or '20'))
+            counts = _storage.admin_db_counts()
+            feed = _storage.admin_recent_activity(limit=max(1, min(100, feed_limit)))
+            return _send_json(self, {
+                'ok': True,
+                'storage_kind': _storage.storage_kind(),
+                'counts': counts,
+                'feed': feed,
+                'server_ts': int(time.time() * 1000),
+            })
+        except Exception as e:
+            return _send_json(self, {'ok': False, 'message': str(e)}, 500)
+
+    def _handle_admin_db_users(self, parsed):
+        if not self._require_admin_access():
+            return
+        try:
+            from crane_db import storage as _storage
+            qs = urllib.parse.parse_qs(parsed.query)
+            limit = int((qs.get('limit', ['50'])[0] or '50'))
+            search = (qs.get('search', [''])[0] or '').strip()
+            rows = _storage.admin_auth_users(limit=limit, search=search)
+            return _send_json(self, {'ok': True, 'users': rows})
+        except Exception as e:
+            return _send_json(self, {'ok': False, 'message': str(e)}, 500)
+
+    def _handle_admin_db_scenarios(self, parsed):
+        if not self._require_admin_access():
+            return
+        try:
+            from crane_db import storage as _storage
+            qs = urllib.parse.parse_qs(parsed.query)
+            limit = int((qs.get('limit', ['200'])[0] or '200'))
+            search = (qs.get('search', [''])[0] or '').strip()
+            rows = _storage.admin_list_all_user_scenarios(limit=limit, search=search)
+            return _send_json(self, {'ok': True, 'scenarios': rows})
+        except Exception as e:
+            return _send_json(self, {'ok': False, 'message': str(e)}, 500)
+
+    def _handle_admin_db_scenario_patch(self, parsed):
+        if not self._require_admin_access():
+            return
+        try:
+            from crane_db import storage as _storage
+            qs = urllib.parse.parse_qs(parsed.query)
+            scenario_id = (qs.get('id', [''])[0] or '').strip()
+            if not scenario_id:
+                return _send_json(self, {'ok': False, 'message': 'id query param required'}, 400)
+            payload = self._read_json_payload() or {}
+            patch = {
+                k: payload[k]
+                for k in ('name', 'description', 'visibility', 'tier', 'difficulty')
+                if k in payload
+            }
+            if not patch:
+                return _send_json(self, {'ok': False, 'message': '수정할 필드가 없습니다.'}, 400)
+            updated = _storage.admin_update_user_scenario(scenario_id, **patch)
+            if not updated:
+                return _send_json(self, {'ok': False, 'message': '시나리오를 찾을 수 없습니다.'}, 404)
+            _invalidate_public_scenarios_cache()
+            return _send_json(self, {'ok': True, 'scenario': updated})
+        except ValueError as e:
+            return _send_json(self, {'ok': False, 'message': str(e)}, 400)
+        except Exception as e:
+            return _send_json(self, {'ok': False, 'message': str(e)}, 500)
+
+    def _handle_admin_db_scenario_delete(self, parsed):
+        if not self._require_admin_access():
+            return
+        try:
+            from crane_db import storage as _storage
+            qs = urllib.parse.parse_qs(parsed.query)
+            scenario_id = (qs.get('id', [''])[0] or '').strip()
+            if not scenario_id:
+                return _send_json(self, {'ok': False, 'message': 'id query param required'}, 400)
+            ok = _storage.admin_delete_user_scenario(scenario_id)
+            if not ok:
+                return _send_json(self, {'ok': False, 'message': '시나리오를 찾을 수 없습니다.'}, 404)
+            _invalidate_public_scenarios_cache()
+            return _send_json(self, {'ok': True})
+        except Exception as e:
+            return _send_json(self, {'ok': False, 'message': str(e)}, 500)
+
     def _handle_game_plays(self, parsed):
         try:
-            from python_mappo.human_play import list_plays, load_play
+            from game_irl.human_play import list_plays, load_play
             qs = urllib.parse.parse_qs(parsed.query)
             path = qs.get('path', [None])[0]
             if path:
@@ -1877,7 +2546,7 @@ class Handler(SimpleHTTPRequestHandler):
         if not self._require_admin_for_destructive():
             return
         try:
-            from python_mappo.human_play import delete_play
+            from game_irl.human_play import delete_play
             qs = urllib.parse.parse_qs(parsed.query)
             path = qs.get('path', [None])[0]
             if not path:
@@ -1891,7 +2560,7 @@ class Handler(SimpleHTTPRequestHandler):
 
     def _handle_game_preferences_get(self, parsed):
         try:
-            from python_mappo.human_play import list_preferences, load_preference
+            from game_irl.human_play import list_preferences, load_preference
             qs = urllib.parse.parse_qs(parsed.query)
             path = qs.get('path', [None])[0]
             if path:
@@ -1921,7 +2590,7 @@ class Handler(SimpleHTTPRequestHandler):
         if not self._require_admin_for_destructive():
             return
         try:
-            from python_mappo.human_play import delete_preference
+            from game_irl.human_play import delete_preference
             qs = urllib.parse.parse_qs(parsed.query)
             path = qs.get('path', [None])[0]
             if not path:
@@ -1937,7 +2606,7 @@ class Handler(SimpleHTTPRequestHandler):
         if not self._require_admin_access():
             return
         try:
-            from python_mappo.storage import load_irl_artifact
+            from crane_db.storage import load_irl_artifact
             qs = urllib.parse.parse_qs(parsed.query)
             path = qs.get('path', [None])[0]
             if not path:
@@ -1953,7 +2622,7 @@ class Handler(SimpleHTTPRequestHandler):
         if not self._require_admin_for_destructive():
             return
         try:
-            from python_mappo.storage import delete_irl_artifact
+            from crane_db.storage import delete_irl_artifact
             qs = urllib.parse.parse_qs(parsed.query)
             path = qs.get('path', [None])[0]
             if not path:
@@ -1969,7 +2638,7 @@ class Handler(SimpleHTTPRequestHandler):
         if not self._require_admin_access():
             return
         try:
-            from python_mappo.storage import latest_irl_artifact, IRL_KIND_PRIOR
+            from crane_db.storage import latest_irl_artifact, IRL_KIND_PRIOR
             entry = latest_irl_artifact(IRL_KIND_PRIOR)
             if entry is None:
                 return _send_json(self, {'ok': True, 'prior': None})
@@ -1988,8 +2657,8 @@ class Handler(SimpleHTTPRequestHandler):
         if not self._require_admin_access():
             return
         try:
-            from python_mappo.cross_validate_irl import cross_validate, _load_irl_weights_from_doc
-            from python_mappo.storage import load_irl_artifact, save_irl_artifact, IRL_KIND_CROSS_VALIDATE
+            from game_irl.cross_validate_irl import cross_validate, _load_irl_weights_from_doc
+            from crane_db.storage import load_irl_artifact, save_irl_artifact, IRL_KIND_CROSS_VALIDATE
             qs = urllib.parse.parse_qs(parsed.query)
             prior_rel = qs.get('prior', [None])[0]
             run_rel = qs.get('run', [None])[0]
@@ -2012,11 +2681,9 @@ class Handler(SimpleHTTPRequestHandler):
                     return _send_json(self, {'ok': False, 'message': f'prior file not found: {prior_rel}'}, 404)
                 prior_for_cv = prior_path
             run_path = (ROOT / run_rel).resolve()
-            allowed_run_root = (ROOT / 'python_mappo' / 'auto_reward_runs').resolve()
-            try:
-                run_path.relative_to(allowed_run_root)
-            except ValueError:
-                return _send_json(self, {'ok': False, 'message': 'run dir must be under python_mappo/auto_reward_runs/'}, 400)
+            allowed_roots = tuple(root.resolve() for root in AUTO_REWARD_RUN_ROOTS)
+            if not any(_is_relative_to(run_path, root) for root in allowed_roots):
+                return _send_json(self, {'ok': False, 'message': 'run dir must be under rl_trainer/auto_reward_runs/ or python_mappo/auto_reward_runs/'}, 400)
             if not run_path.exists():
                 return _send_json(self, {'ok': False, 'message': f'auto_reward run dir not found: {run_rel}'}, 404)
             report = cross_validate(prior_for_cv, run_path)
@@ -2032,21 +2699,21 @@ class Handler(SimpleHTTPRequestHandler):
         if not self._require_admin_access():
             return
         try:
-            ar_root = ROOT / 'python_mappo' / 'auto_reward_runs'
-            if not ar_root.exists():
-                return _send_json(self, {'ok': True, 'runs': []})
             runs = []
-            for d in sorted(ar_root.iterdir()):
-                if not d.is_dir():
+            for ar_root in AUTO_REWARD_RUN_ROOTS:
+                if not ar_root.exists():
                     continue
-                n_trials = len(list(d.glob('trial_*')))
-                if n_trials == 0:
-                    continue
-                runs.append({
-                    'path': str(d.relative_to(ROOT)),
-                    'name': d.name,
-                    'n_trials': n_trials,
-                })
+                for d in sorted(ar_root.iterdir()):
+                    if not d.is_dir():
+                        continue
+                    n_trials = len(list(d.glob('trial_*')))
+                    if n_trials == 0:
+                        continue
+                    runs.append({
+                        'path': str(d.relative_to(ROOT)),
+                        'name': d.name,
+                        'n_trials': n_trials,
+                    })
             return _send_json(self, {'ok': True, 'runs': runs})
         except Exception as e:
             return _send_json(self, {'ok': False, 'message': str(e)}, 500)
@@ -2056,7 +2723,7 @@ class Handler(SimpleHTTPRequestHandler):
         if not self._require_admin_access():
             return
         try:
-            from python_mappo.storage import list_irl_artifacts, IRL_KIND_PRIOR
+            from crane_db.storage import list_irl_artifacts, IRL_KIND_PRIOR
             priors = list_irl_artifacts(kind=IRL_KIND_PRIOR)
             return _send_json(self, {'ok': True, 'priors': priors})
         except Exception as e:
@@ -2068,8 +2735,8 @@ class Handler(SimpleHTTPRequestHandler):
         if not self._require_admin_access():
             return
         try:
-            from python_mappo.compare_irl_runs import compare
-            from python_mappo.storage import latest_irl_artifact, save_irl_artifact, IRL_KIND_AB_REPORT
+            from game_irl.compare_irl_runs import compare
+            from crane_db.storage import latest_irl_artifact, save_irl_artifact, IRL_KIND_AB_REPORT
             qs = urllib.parse.parse_qs(parsed.query)
             baseline_q = qs.get('baseline', [None])[0]
             with_prior_q = qs.get('with_prior', [None])[0]
@@ -2077,13 +2744,9 @@ class Handler(SimpleHTTPRequestHandler):
                 # Recompute on the fly. Paths are relative-to-ROOT for safety.
                 base_path = (ROOT / baseline_q).resolve()
                 wp_path = (ROOT / with_prior_q).resolve()
-                ar_root = (ROOT / 'python_mappo' / 'auto_reward_runs').resolve()
-                # Confine to auto_reward_runs subtree.
-                try:
-                    base_path.relative_to(ar_root)
-                    wp_path.relative_to(ar_root)
-                except ValueError:
-                    return _send_json(self, {'ok': False, 'message': 'paths must be under python_mappo/auto_reward_runs/'}, 400)
+                allowed_roots = tuple(root.resolve() for root in AUTO_REWARD_RUN_ROOTS)
+                if not all(any(_is_relative_to(p, root) for root in allowed_roots) for p in (base_path, wp_path)):
+                    return _send_json(self, {'ok': False, 'message': 'paths must be under rl_trainer/auto_reward_runs/ or python_mappo/auto_reward_runs/'}, 400)
                 report = compare(base_path, wp_path)
                 ref = save_irl_artifact(IRL_KIND_AB_REPORT, report,
                                          label=f"ab_report:{base_path.name}_vs_{wp_path.name}")
@@ -2100,17 +2763,17 @@ class Handler(SimpleHTTPRequestHandler):
         compare against their just-submitted play. Phase 5 explicit-preference
         labeling."""
         try:
-            from python_mappo.scenarios import get_scenario
-            from python_mappo.env import CraneSchedulingEnv
-            from python_mappo.scorer import score_schedule, DEFAULT_WEIGHTS
+            from crane_core.env import CraneSchedulingEnv
+            from crane_core.scorer import score_schedule, DEFAULT_WEIGHTS
             payload = self._read_json_payload() or {}
             scenario_id = payload.get('scenario_id')
+            share_code = payload.get('share_code') or payload.get('shareCode') or ''
             policy = payload.get('policy') or 'nearest'
             if policy not in ('nearest', 'random', 'radiusPriority'):
                 return _send_json(self, {'ok': False, 'message': f'unsupported policy: {policy}'}, 400)
-            scen = get_scenario(scenario_id) if scenario_id else None
-            if not scen:
-                return _send_json(self, {'ok': False, 'message': f'unknown scenario: {scenario_id}'}, 404)
+            scen, err = self._resolve_game_scenario_access(scenario_id, share_code)
+            if err:
+                return _send_json(self, {'ok': False, 'message': err[0]}, err[1])
             cfg = dict(scen['config'])
             nL = len(scen['layout']['lifts'])
             cfg['num_cranes'] = len(scen['layout']['cranes'])
@@ -2150,7 +2813,7 @@ class Handler(SimpleHTTPRequestHandler):
 
     def _handle_game_preference_submit(self):
         try:
-            from python_mappo.human_play import save_preference
+            from game_irl.human_play import save_preference
             user = self._require_game_user()
             if not user:
                 return
@@ -2181,19 +2844,22 @@ class Handler(SimpleHTTPRequestHandler):
         if not self._require_admin_access():
             return
         try:
-            from python_mappo.irl_from_plays import run_irl, PLAYS_DIR as IRL_PLAYS_DIR
-            from python_mappo.human_play import PLAYS_DIR
+            from game_irl.irl_from_plays import run_irl
+            from game_irl.human_play import PLAYS_DIR
             payload = self._read_json_payload() or {}
             tier = payload.get('tier') or None
-            labeler = payload.get('labeler') or 'human_wins'
+            labeler = payload.get('labeler') or 'conditional_maxent'
             bootstrap = int(payload.get('bootstrap') or 100)
             include_heuristic = payload.get('include_heuristic', True)
             heuristic_seeds = int(payload.get('heuristic_seeds') or 5)
             l2 = float(payload.get('l2') or 1.0)
-            auto_reward_root = ROOT / 'python_mappo' / 'auto_reward_runs'
+            auto_reward_root = next(
+                (root for root in AUTO_REWARD_RUN_ROOTS if root.exists() and any(root.glob('*/trial_*'))),
+                None,
+            )
             result = run_irl(
                 plays_dir=PLAYS_DIR,
-                auto_reward_root=auto_reward_root if auto_reward_root.exists() else None,
+                auto_reward_root=auto_reward_root,
                 tier=tier,
                 labeler=labeler,
                 bootstrap=bootstrap,
@@ -2204,7 +2870,7 @@ class Handler(SimpleHTTPRequestHandler):
             if not result.get('ok'):
                 return _send_json(self, result, 400)
             # Persist via storage abstraction (Postgres when DATABASE_URL set, else file).
-            from python_mappo.storage import save_irl_artifact, IRL_KIND_PRIOR
+            from crane_db.storage import save_irl_artifact, IRL_KIND_PRIOR
             ref = save_irl_artifact(IRL_KIND_PRIOR, result,
                                      label=f"prior:{labeler}:{tier or 'all'}")
             return _send_json(self, {
@@ -2217,7 +2883,7 @@ class Handler(SimpleHTTPRequestHandler):
 
     def _handle_game_leaderboard(self, parsed):
         try:
-            from python_mappo.human_play import summary_by_scenario
+            from game_irl.human_play import summary_by_scenario
             qs = urllib.parse.parse_qs(parsed.query)
             tier = qs.get('tier', [None])[0] or None
             mine = (qs.get('mine', [''])[0] or '').strip().lower() in ('1', 'true', 'yes', 'on')
@@ -2234,7 +2900,7 @@ class Handler(SimpleHTTPRequestHandler):
 
     def _handle_game_session_start(self):
         try:
-            from python_mappo.human_play import create_session
+            from game_irl.human_play import create_session
             user = self._require_game_user()
             if not user:
                 return
@@ -2242,6 +2908,7 @@ class Handler(SimpleHTTPRequestHandler):
             if payload is None:
                 return _send_json(self, {'ok': False, 'message': 'invalid JSON'}, 400)
             scenario_id = payload.get('scenario_id') or payload.get('scenarioId')
+            share_code = payload.get('share_code') or payload.get('shareCode') or ''
             tier = payload.get('tier') or 'general'
             nickname = user.get('display_name') or payload.get('nickname') or 'anon'
             role = payload.get('role') or user.get('role') or ''
@@ -2249,6 +2916,9 @@ class Handler(SimpleHTTPRequestHandler):
                 return _send_json(self, {'ok': False, 'message': 'scenario_id required'}, 400)
             if tier not in ('general', 'expert'):
                 return _send_json(self, {'ok': False, 'message': 'tier must be general or expert'}, 400)
+            _, err = self._resolve_game_scenario_access(scenario_id, share_code)
+            if err:
+                return _send_json(self, {'ok': False, 'message': err[0]}, err[1])
             sess = create_session(scenario_id, tier, nickname, role, user=user)
             return _send_json(self, {'ok': True, 'state': sess.state(), 'scenario': sess.scenario})
         except ValueError as e:
@@ -2257,7 +2927,7 @@ class Handler(SimpleHTTPRequestHandler):
             return _send_json(self, {'ok': False, 'message': str(e)}, 500)
 
     def _resolve_session(self, payload):
-        from python_mappo.human_play import get_session
+        from game_irl.human_play import get_session
         user = self._current_user()
         if not user:
             return None, ('로그인이 필요합니다.', 401)
@@ -2321,7 +2991,7 @@ class Handler(SimpleHTTPRequestHandler):
 
     def _handle_game_session_submit(self):
         try:
-            from python_mappo.human_play import drop_session
+            from game_irl.human_play import drop_session
             payload = self._read_json_payload()
             sess, err = self._resolve_session(payload)
             if err:
@@ -2343,7 +3013,7 @@ class Handler(SimpleHTTPRequestHandler):
 
     def _handle_game_session_drop(self):
         try:
-            from python_mappo.human_play import drop_session
+            from game_irl.human_play import drop_session
             payload = self._read_json_payload()
             sess, err = self._resolve_session(payload)
             if err:

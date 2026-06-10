@@ -1,10 +1,13 @@
 # Crane RL Dashboard
 
-다중 크레인 작업 스케줄링을 위한 **PyTorch MAPPO 강화학습 엔진**과, 학습·평가·replay를 브라우저에서 다루는 **웹 대시보드**입니다.
+다중 크레인 작업 스케줄링을 위한 **Crane Hub + 강화학습 모델 생성 + 게임 기반 IRL** 통합 프로젝트입니다.
 
-- 학습 엔진: `python_mappo/` (PyTorch, MAPPO)
+- Crane DB / Hub: `crane_db/` (Supabase/Postgres/file 저장 계층)
+- 강화학습/보상 탐색: `rl_trainer/` (PyTorch MAPPO, curriculum, auto reward search)
+- 게임 기반 IRL: `game_irl/` (human play, preference, Bradley-Terry IRL)
+- 공통 크레인 엔진: `crane_core/` (환경, scorer, 시나리오)
 - 대시보드 서버: `app.py` (Python `http.server` 기반)
-- 대시보드 UI: `index.html` (단일 페이지)
+- 대시보드 UI: `web/index.html` (단일 페이지)
 - 원클릭 실행: `Start.bat` (Windows)
 
 ## 빠른 시작 (Windows)
@@ -27,6 +30,16 @@ npm run serve
 
 브라우저에서 http://127.0.0.1:8000 접속.
 
+기능별 작업공간 URL:
+
+| URL | 작업공간 | 용도 |
+| --- | --- | --- |
+| `/hub` | Crane Hub | 모델, 플레이, preference, IRL 산출물 관리 |
+| `/trainer` | RL Trainer | 강화학습 실행, 보상 계수 자동 탐색, AI 계획 생성 |
+| `/game` | Game IRL | 일반 사용자/전문가 크레인 게임 풀이 |
+
+세 URL은 같은 서버와 같은 DB를 공유합니다. 별도 웹사이트 3개가 아니라 하나의 플랫폼 안에서 작업공간만 분리한 구조입니다.
+
 ## 학습 / 평가
 
 `package.json`에 자주 쓰는 명령을 스크립트로 모아뒀습니다.
@@ -40,7 +53,20 @@ npm run serve
 | 커리큘럼 학습 | `npm run curriculum:pytorch-mappo` |
 | 보상 계수 자동 탐색 | `npm run auto-reward` (Optuna 필요: `pip install optuna`) |
 
-자세한 학습 동작·산출물·seed split 규칙은 [`python_mappo/README.md`](python_mappo/README.md) 참고.
+자세한 학습 동작·산출물·seed split 규칙은 [`rl_trainer/README.md`](rl_trainer/README.md) 참고.
+
+## 역할별 구조
+
+이 저장소는 기능을 세 시스템으로 나누고, 계산 로직은 공통 패키지로 공유합니다.
+
+| 영역 | 폴더 | 역할 |
+| --- | --- | --- |
+| Crane DB / Hub | `crane_db/` | 사용자, 시나리오, play, preference, IRL artifact, 모델 메타데이터 저장 계층 |
+| RL 모델 생성 | `rl_trainer/` | 수동 보상 계수 학습, MAPPO 학습, curriculum, reward coefficient 자동 탐색 |
+| Crane Game IRL | `game_irl/` | 일반 사용자/전문가 게임 풀이 수집, AI 비교 preference, IRL prior 생성 |
+| 공통 엔진 | `crane_core/` | 크레인 환경, 정격 하중/제한구역/스코어링/고정 시나리오 |
+
+`python_mappo/`는 과거 경로 호환과 기존 실험 산출물 보관용입니다. 새 소스 코드는 위 4개 패키지를 기준으로 관리합니다.
 
 ## 게임 모드 공개 배포 (Render 무료 tier)
 
@@ -113,25 +139,24 @@ Render 배포용 `requirements.txt` 는 `pyyaml + numpy` 만. PyTorch는 의도�
 - soft interference: 작업 반경 겹침 → reward shaping
 - 평가는 deterministic greedy
 
-`python_mappo/config.yaml`에서 크레인 수, 보상 weight, MAPPO 하이퍼파라미터를 조정합니다.
+`rl_trainer/config.yaml`에서 크레인 수, 보상 weight, MAPPO 하이퍼파라미터를 조정합니다.
 
 ## 디렉토리
 
 ```
 app.py                    # 대시보드 HTTP 서버 (학습 job 관리, 결과 조회 API)
-index.html                # 대시보드 UI
+web/index.html            # 대시보드 UI
 Start.bat                 # Windows 원클릭 런처
 tunnel.js                 # localtunnel로 외부 공유
-python_mappo/             # PyTorch MAPPO 학습 엔진
-  ├─ train.py / mappo.py  # 학습 루프
-  ├─ env.py               # 크레인 스케줄링 환경
-  ├─ evaluate.py          # 평가 / validation
-  ├─ curriculum.py        # 커리큘럼 학습
-  └─ config.yaml          # 환경 + MAPPO 하이퍼파라미터
+crane_core/               # 공통 크레인 환경, scorer, 시나리오
+crane_db/                 # Crane DB / Supabase / 저장 계층
+rl_trainer/               # MAPPO 학습, 평가, curriculum, reward search
+game_irl/                 # 게임 세션, play/preference, IRL 분석
+python_mappo/             # 기존 경로 호환 wrapper + 과거 산출물
 curriculum_runs/          # 보관된 stage별 모델·평가 결과
 ```
 
-학습 중 dashboard에서 생성되는 `python_mappo/dashboard_runs/`는 `.gitignore`에 포함되어 있어 저장소에는 올라가지 않습니다.
+학습 중 dashboard에서 생성되는 새 run은 `rl_trainer/dashboard_runs/`에 저장됩니다. 과거 run은 `python_mappo/dashboard_runs/`에 남아 있으며 모델 목록에서 함께 조회됩니다.
 
 ## 보상 계수 자동 탐색 (auto_reward_opt)
 
@@ -143,20 +168,20 @@ Optuna에 반환합니다.
 
 ```bash
 # site.json schema: { "cranes": [...], "lifts": [...], "restrictedZones": [...] }
-python -m python_mappo.auto_reward_opt \
-    --layout site.json \
+python -m rl_trainer.auto_reward_opt \
+    --layout rl_trainer/site_example.json \
     --n-trials 30 \
     --episodes 150 \
-    --outroot python_mappo/auto_reward_runs
+    --outroot rl_trainer/auto_reward_runs
 ```
 
 산출물:
 
-- `python_mappo/auto_reward_runs/study.db` — Optuna SQLite (중단 시 같은
+- `rl_trainer/auto_reward_runs/study.db` — Optuna SQLite (중단 시 같은
   명령으로 이어서 학습 가능)
-- `python_mappo/auto_reward_runs/trial_NNNN/` — 각 trial의 학습 결과
+- `rl_trainer/auto_reward_runs/trial_NNNN/` — 각 trial의 학습 결과
   + `trial_summary.json`, `site_eval.json`
-- `python_mappo/auto_reward_runs/best.json` — 최고 점수 trial의 계수,
+- `rl_trainer/auto_reward_runs/best.json` — 최고 점수 trial의 계수,
   모델 경로, 점수 요약
 
 기본은 사용자 layout을 `anchor_layout`으로 주입해서 학습 시나리오가
