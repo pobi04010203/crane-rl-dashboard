@@ -1,8 +1,6 @@
 # Runtime deps for the public game-IRL deployment (Render free tier).
 # pyyaml + numpy are everything the game / IRL / scorer / cross-validation
-# pipeline needs. The /api/plan/run AI-policy endpoint (which loads a torch
-# MAPPO model) is NOT used by the deployed game tab; torch is intentionally
-# omitted to fit comfortably inside the 512 MB RAM cap.
+# pipeline needs.
 pyyaml>=6.0
 numpy>=1.24
 # Postgres adapter — required only when DATABASE_URL is set (Render free
@@ -11,3 +9,13 @@ numpy>=1.24
 # psycopg lazily so local dev without DATABASE_URL keeps working even if
 # psycopg isn't actually present in the venv.
 psycopg[binary]>=3.1
+# CPU-only torch so /api/plan/run can serve the bundled baseline model
+# (python_mappo/baselines/restricted_detour_mappo_150ep_valaware_baseline/).
+# Pinned to the CPU wheel index to skip the multi-gigabyte CUDA build —
+# the 512 MB Render free tier can't host GPU stacks, and we don't need
+# acceleration for single-request inference. Version matches the local
+# environment used to train pytorch_mappo_model.pt so torch.load() doesn't
+# trip on a pickle format mismatch. If runtime OOMs, the fallback is to
+# drop these two lines and surface the 503 in _handle_plan_run.
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.11.0+cpu

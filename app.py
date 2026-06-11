@@ -2020,7 +2020,24 @@ class Handler(SimpleHTTPRequestHandler):
     def _handle_plan_run(self):
         try:
             from crane_core.env import CraneSchedulingEnv
-            from rl_trainer.mappo import MAPPOAgent
+            try:
+                from rl_trainer.mappo import MAPPOAgent
+            except ImportError as e:
+                # The Render free-tier deployment intentionally omits torch
+                # (requirements.txt explains why — 512 MB RAM cap). Surface a
+                # specific 503 instead of a cryptic "No module named 'torch'"
+                # 500 so the user knows this is a deployment limitation, not
+                # a bug. MAPPOAgent's transitive imports may also fail for
+                # reasons other than torch — pass the underlying message along.
+                return _send_json(self, {
+                    'ok': False,
+                    'message': (
+                        f"AI 양중 계획 생성에 필요한 모듈을 불러올 수 없습니다 ({e}). "
+                        "이 배포는 512 MB RAM 제약으로 PyTorch를 포함하지 않습니다. "
+                        "로컬에서 npm run serve / python3 app.py로 실행하거나, "
+                        "유료 플랜으로 업그레이드 후 requirements.txt에 torch를 추가해 재배포하세요."
+                    ),
+                }, 503)
             n = int(self.headers.get('Content-Length', '0'))
             payload = json.loads(self.rfile.read(n).decode('utf-8') or '{}')
             cranes = payload.get('cranes') or []
