@@ -1239,8 +1239,6 @@ class Handler(SimpleHTTPRequestHandler):
             return self._handle_game_irl_list(parsed)
         if parsed.path == '/api/game/irl':
             return self._handle_game_irl_artifact_get(parsed)
-        if parsed.path == '/api/game/preferences':
-            return self._handle_game_preferences_get(parsed)
         if parsed.path == '/api/admin/db/snapshot':
             return self._handle_admin_db_snapshot(parsed)
         if parsed.path == '/api/admin/db/users':
@@ -1259,8 +1257,6 @@ class Handler(SimpleHTTPRequestHandler):
             return
         if parsed.path == '/api/game/plays':
             return self._handle_game_play_delete(parsed)
-        if parsed.path == '/api/game/preferences':
-            return self._handle_game_preference_delete(parsed)
         if parsed.path == '/api/game/irl':
             return self._handle_game_irl_artifact_delete(parsed)
         if parsed.path == '/api/game/scenarios/custom':
@@ -1404,8 +1400,6 @@ class Handler(SimpleHTTPRequestHandler):
             return self._handle_game_irl_run()
         if self.path == '/api/game/baseline/run':
             return self._handle_game_baseline_run()
-        if self.path == '/api/game/preference/submit':
-            return self._handle_game_preference_submit()
         if self.path != '/api/train/start':
             return _send_json(self, {'ok': False, 'message': 'unknown endpoint'}, 404)
         try:
@@ -2558,50 +2552,6 @@ class Handler(SimpleHTTPRequestHandler):
         except Exception as e:
             return _send_json(self, {'ok': False, 'message': str(e)}, 500)
 
-    def _handle_game_preferences_get(self, parsed):
-        try:
-            from game_irl.human_play import list_preferences, load_preference
-            qs = urllib.parse.parse_qs(parsed.query)
-            path = qs.get('path', [None])[0]
-            if path:
-                doc = load_preference(path)
-                if doc is None:
-                    return _send_json(self, {'ok': False, 'message': 'preference not found'}, 404)
-                if not self._require_doc_owner_or_admin(doc, 'preference'):
-                    return
-                return _send_json(self, {'ok': True, 'preference': doc})
-            scenario_id = qs.get('scenario', [None])[0] or None
-            tier = qs.get('tier', [None])[0] or None
-            mine = (qs.get('mine', [''])[0] or '').strip().lower() in ('1', 'true', 'yes', 'on')
-            user_id = None
-            if mine:
-                user = self._require_game_user()
-                if not user:
-                    return
-                user_id = user['id']
-            elif not self._require_admin_access():
-                return
-            prefs = list_preferences(scenario_id=scenario_id, tier=tier, user_id=user_id)
-            return _send_json(self, {'ok': True, 'preferences': prefs, 'count': len(prefs)})
-        except Exception as e:
-            return _send_json(self, {'ok': False, 'message': str(e)}, 500)
-
-    def _handle_game_preference_delete(self, parsed):
-        if not self._require_admin_for_destructive():
-            return
-        try:
-            from game_irl.human_play import delete_preference
-            qs = urllib.parse.parse_qs(parsed.query)
-            path = qs.get('path', [None])[0]
-            if not path:
-                return _send_json(self, {'ok': False, 'message': 'path query param required'}, 400)
-            ok = delete_preference(path)
-            if not ok:
-                return _send_json(self, {'ok': False, 'message': 'preference not found or could not be deleted'}, 404)
-            return _send_json(self, {'ok': True, 'path': path})
-        except Exception as e:
-            return _send_json(self, {'ok': False, 'message': str(e)}, 500)
-
     def _handle_game_irl_artifact_get(self, parsed):
         if not self._require_admin_access():
             return
@@ -2808,35 +2758,6 @@ class Handler(SimpleHTTPRequestHandler):
                 },
                 'score': score,
             })
-        except Exception as e:
-            return _send_json(self, {'ok': False, 'message': str(e)}, 500)
-
-    def _handle_game_preference_submit(self):
-        try:
-            from game_irl.human_play import save_preference
-            user = self._require_game_user()
-            if not user:
-                return
-            payload = self._read_json_payload() or {}
-            chosen = payload.get('chosen')
-            scenario_id = payload.get('scenario_id')
-            human_play_path = payload.get('human_play_path')
-            ai_baseline = payload.get('ai_baseline') or {}
-            tier = payload.get('tier') or 'general'
-            nickname = user.get('display_name') or payload.get('nickname') or 'anon'
-            role = payload.get('role') or user.get('role') or ''
-            reason = payload.get('reason') or ''
-            if chosen not in ('human', 'ai', 'tie'):
-                return _send_json(self, {'ok': False, 'message': "chosen must be 'human', 'ai', or 'tie'"}, 400)
-            if not scenario_id or not human_play_path or not ai_baseline:
-                return _send_json(self, {'ok': False, 'message': 'scenario_id, human_play_path, ai_baseline required'}, 400)
-            ref = save_preference(scenario_id, human_play_path, ai_baseline,
-                                    chosen=chosen, reason=reason,
-                                    nickname=nickname, tier=tier, role=role,
-                                    user=user)
-            return _send_json(self, {'ok': True, 'path': ref})
-        except ValueError as e:
-            return _send_json(self, {'ok': False, 'message': str(e)}, 400)
         except Exception as e:
             return _send_json(self, {'ok': False, 'message': str(e)}, 500)
 

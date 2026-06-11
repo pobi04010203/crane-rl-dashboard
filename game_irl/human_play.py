@@ -34,7 +34,6 @@ except ImportError:
 
 ROOT = Path(__file__).resolve().parent.parent
 PLAYS_DIR = ROOT / "human_plays"
-PREFERENCES_DIR = ROOT / "human_preferences"
 
 _SESSIONS: Dict[str, "PlaySession"] = {}
 _LOCK = threading.Lock()
@@ -674,44 +673,6 @@ def _histogram(values, bins: int = 10, lo: float = 0, hi: float = 100) -> List[i
     return out
 
 
-def save_preference(scenario_id: str, human_play_path: str, ai_baseline: Dict,
-                     chosen: str, reason: str = "", nickname: str = "anon",
-                     tier: str = "unknown", role: str = "",
-                     user: Optional[Dict] = None) -> str:
-    """Persist an explicit A/B preference label (Phase 5). Returns an opaque
-    reference (DB id or relative file path).
-
-    `chosen` is one of 'human' / 'ai' / 'tie'. 'tie' is recorded but excluded
-    from the IRL pair generation (no information).
-    """
-    if chosen not in ("human", "ai", "tie"):
-        raise ValueError(f"chosen must be 'human', 'ai', or 'tie' (got {chosen})")
-    user = user or {}
-    display_name = _safe_nick(user.get("display_name") or nickname)
-    user_id = str(user.get("id") or "") or None
-    doc = {
-        "meta": {
-            "tier": tier,
-            "scenario_id": scenario_id,
-            "user_id": user_id,
-            "display_name": display_name,
-            "nickname": _safe_nick(nickname),
-            "role": role,
-            "ts": _iso_ts(time.time()),
-        },
-        "human_play_path": human_play_path,
-        "ai_baseline": ai_baseline,
-        "chosen": chosen,
-        "reason": str(reason or "")[:240],
-    }
-    return _storage.save_preference(doc)
-
-
-def list_preferences(scenario_id: Optional[str] = None, tier: Optional[str] = None,
-                     user_id: Optional[str] = None) -> List[Dict]:
-    return _storage.list_preferences(scenario_id=scenario_id, tier=tier, user_id=user_id)
-
-
 def load_play(rel_path: str) -> Optional[Dict]:
     """Load a single play doc by its opaque reference (DB id-prefix or file
     path relative to ROOT). Returns None if missing or unreachable."""
@@ -722,16 +683,6 @@ def delete_play(rel_path: str) -> bool:
     """Delete a single play by opaque ref. Returns True if removed, False if
     not found / outside the plays sandbox / DB unavailable."""
     return _storage.delete_play(rel_path)
-
-
-def load_preference(rel_path: str) -> Optional[Dict]:
-    """Load a single preference doc by its opaque reference."""
-    return _storage.load_preference(rel_path)
-
-
-def delete_preference(rel_path: str) -> bool:
-    """Delete a single explicit-preference doc by opaque ref."""
-    return _storage.delete_preference(rel_path)
 
 
 # ----------------------------------------------------------------------

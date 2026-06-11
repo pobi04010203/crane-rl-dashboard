@@ -31,11 +31,11 @@ import numpy as np
 try:
     from crane_core.env import CraneSchedulingEnv
     from crane_core.scenarios import get_scenario
-    from .human_play import PLAYS_DIR, PREFERENCES_DIR, ROOT, load_play, list_plays
+    from .human_play import PLAYS_DIR, ROOT, load_play, list_plays
 except ImportError:
     from crane_core.env import CraneSchedulingEnv
     from crane_core.scenarios import get_scenario
-    from human_play import PLAYS_DIR, PREFERENCES_DIR, ROOT, load_play, list_plays
+    from human_play import PLAYS_DIR, ROOT, load_play, list_plays
 
 
 FEATURE_NAMES = [
@@ -462,7 +462,6 @@ def run_irl(
     heuristic_seeds: int = 5,
     include_heuristic: bool = True,
     l2: float = 1.0,
-    prefs_dir: Optional[Path] = None,
 ) -> Dict:
     """End-to-end run. `labeler` is kept for API compatibility."""
     human = load_human_trajectories(plays_dir, tier=tier)
@@ -553,8 +552,6 @@ def main():
     ap.add_argument("--tier", default=None, help="filter human plays by tier (general / expert)")
     ap.add_argument("--labeler", default="conditional_maxent",
                     help="kept for API compatibility; all non-explicit values use conditional MaxEnt")
-    ap.add_argument("--prefs", default=str(PREFERENCES_DIR),
-                    help="kept for API compatibility; explicit preferences are not required")
     ap.add_argument("--bootstrap", type=int, default=200,
                     help="bootstrap iters for CI; 0 disables")
     ap.add_argument("--heuristic-seeds", type=int, default=5)
@@ -574,7 +571,6 @@ def main():
         heuristic_seeds=args.heuristic_seeds,
         include_heuristic=not args.no_heuristic,
         l2=args.l2,
-        prefs_dir=Path(args.prefs) if args.prefs else None,
     )
     if not result.get("ok"):
         print(json.dumps(result, ensure_ascii=False, indent=2))

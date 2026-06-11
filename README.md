@@ -4,7 +4,7 @@
 
 - Crane DB / Hub: `crane_db/` (Supabase/Postgres/file 저장 계층)
 - 강화학습/보상 탐색: `rl_trainer/` (PyTorch MAPPO, curriculum, auto reward search)
-- 게임 기반 IRL: `game_irl/` (human play, preference, Bradley-Terry IRL)
+- 게임 기반 IRL: `game_irl/` (human play, Conditional MaxEnt IRL)
 - 공통 크레인 엔진: `crane_core/` (환경, scorer, 시나리오)
 - 대시보드 서버: `app.py` (Python `http.server` 기반)
 - 대시보드 UI: `web/index.html` (단일 페이지)

@@ -1,24 +1,35 @@
-# 게임화 + Bradley-Terry IRL 설계
+# 게임화 + IRL 설계 (현재 구현: Conditional MaxEnt)
 
-크레인 양중 스케줄링을 사람이 직접 풀게 하여, 그 결과로부터 보상 카테고리 가중치를 역추정하는 시스템의 구조 설계 문서.
+크레인 양중 스케줄링을 사람이 직접 풀게 하여, 그 결과로부터 보상 계수를 역추정하는 시스템의 구조 설계 문서.
 
-> **구현 상태**: Phase 1~5 모두 구현 완료. 백엔드/프론트엔드/IRL 파이프라인 통합 동작. 본 문서는 설계 + 구현 가이드 역할을 함.
+> ### ⚠️ 현재 구현 노트 (2026-06 기준)
+>
+> 이 문서는 **원래 Bradley-Terry IRL 설계**로 작성되었으나, 실제 구현은 **Conditional MaxEnt IRL**로 진화했습니다. BT는 K=2 페어 정규화의 특수 경우이고, 현재 구현은 같은 시나리오의 후보 trajectory 풀(K+1개) 위에서 softmax 정규화하는 K-way 일반화입니다.
+>
+> | 항목 | 옛 설계 (BT) | 현재 구현 (Conditional MaxEnt) |
+> |---|---|---|
+> | 추정 대상 | 5차원 **scorer** 가중치 | 7차원 **학습 reward 계수** (MAPPO가 그대로 씀) |
+> | 입력 단위 | A vs B 페어 라벨 | human play 1개 + 같은 시나리오 휴리스틱 baseline pool |
+> | 모듈 위치 | `python_mappo/...` (옛 경로) | `game_irl/...` (현재 경로) |
+> | 라벨러 | 4종(human_wins / scorer_label / mixed / explicit) | 1종(conditional_maxent) |
+> | explicit preference 라벨링 UI | 결과 화면 "AI와 비교" | **제거됨** (2026-06). DB 테이블·파일은 보존 |
+>
+> 본문 §0의 BT 선택 이유와 §5의 BT 파이프라인 코드 예시는 **설계 합의의 역사 기록**으로 남겨둡니다. 실제 알고리즘과 산출물 스키마는 `game_irl/irl_from_plays.py`를 기준으로 보세요.
 
-## 구현 산출물 위치
+## 구현 산출물 위치 (현재)
 
 | 항목 | 파일 |
 |---|---|
-| 시나리오 풀 (8개: tutorial 3 / standard 3 / expert 2) | `python_mappo/scenarios.py` |
-| 세션 매니저 + 디스크 저장 + preference 저장 | `python_mappo/human_play.py` |
-| Bradley-Terry IRL (4 라벨러: human_wins / scorer_label / mixed / explicit) | `python_mappo/irl_from_plays.py` |
-| auto_reward A/B 비교 분석 (옵션 1 통합 모드 — RL 실행 X, 분석만) | `python_mappo/compare_irl_runs.py` |
-| 게임 IRL × auto_reward **상호 검증** (옵션 2 — 권장 워크플로) | `python_mappo/cross_validate_irl.py` |
-| `--irl-prior` 플래그 (5-dim 가중치를 trial 채점에 주입, 옵션 1) | `python_mappo/auto_reward_opt.py` |
-| 신규 백엔드 엔드포인트 (`/api/game/*`) | `app.py` (대시보드 핸들러) |
-| 프론트엔드 탭 "사람 풀이 (게임)" | `index.html` |
-| 누적 plays | `human_plays/<scenario>/<tier>/*.json` |
-| 누적 explicit preferences | `human_preferences/<scenario>/<tier>/*.json` |
-| 누적 IRL priors + AB 리포트 | `irl_priors/irl_prior_*.json`, `irl_priors/ab_report_*.json` |
+| 시나리오 풀 (8개: tutorial 3 / standard 3 / expert 2) | `crane_core/scenarios.py` |
+| 세션 매니저 + 디스크/DB 저장 | `game_irl/human_play.py` |
+| Conditional MaxEnt IRL (7-dim reward coef 추정) | `game_irl/irl_from_plays.py` |
+| auto_reward A/B 비교 분석 | `game_irl/compare_irl_runs.py` |
+| 게임 IRL × auto_reward **상호 검증** (권장 워크플로) | `game_irl/cross_validate_irl.py` |
+| `--irl-prior` 플래그 (7-dim 계수를 trial 탐색 범위로 주입) | `rl_trainer/auto_reward_opt.py` |
+| 백엔드 엔드포인트 (`/api/game/*`) | `app.py` |
+| 프론트엔드 탭 "사람 풀이 (게임)" + "데이터 · 연구" | `web/index.html` |
+| 누적 plays | `human_plays/<scenario>/<tier>/*.json` 또는 Postgres `plays` |
+| 누적 IRL priors + 상호검증/AB 리포트 | `irl_priors/irl_prior_*.json`, `irl_priors/ab_report_*.json` |
 
 ---
 

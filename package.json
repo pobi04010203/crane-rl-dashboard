@@ -3,6 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
+    "lint": "node scripts/lint_frontend.mjs",
     "test": "node --check curriculum_runs/crane_script.js && node --check curriculum_runs/smoke_async.js && node curriculum_runs/smoke_async.js",
     "serve": "python3 app.py",
     "train:pytorch-mappo": "python3 -m rl_trainer.train --episodes 150 --outdir rl_trainer/outputs",
