@@ -35,6 +35,7 @@ from typing import Any, Dict, List, Optional
 ROOT = Path(__file__).resolve().parent.parent
 PLAYS_DIR = ROOT / "human_plays"
 PREFERENCES_DIR = ROOT / "human_preferences"
+SESSIONS_DIR = ROOT / "human_sessions"
 IRL_DIR = ROOT / "irl_priors"
 AUTH_DIR = ROOT / "auth_data"
 AUTH_USERS_PATH = AUTH_DIR / "users.json"
@@ -346,6 +347,25 @@ def _init_pg_schema(conn):
             );
             CREATE INDEX IF NOT EXISTS idx_arr_owner   ON auto_reward_runs(owner_id);
             CREATE INDEX IF NOT EXISTS idx_arr_started ON auto_reward_runs(started_at DESC);
+
+            -- In-flight human play sessions. Persisted so Render redeploys
+            -- (ephemeral filesystem + restart) don't wipe a user mid-puzzle.
+            -- The env is NOT serialized: replay user_steps on hydration since
+            -- scenarios are tiny (<=20 lifts). submitted=true rows are deleted
+            -- by submit() once the row moves to the plays table.
+            CREATE TABLE IF NOT EXISTS game_sessions (
+                session_id     TEXT PRIMARY KEY,
+                user_id        UUID,
+                scenario_id    TEXT NOT NULL,
+                tier           TEXT NOT NULL,
+                nickname       TEXT,
+                role           TEXT,
+                started_at     TIMESTAMPTZ NOT NULL,
+                last_active_at TIMESTAMPTZ NOT NULL,
+                doc            JSONB NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_game_sessions_user   ON game_sessions(user_id);
+            CREATE INDEX IF NOT EXISTS idx_game_sessions_active ON game_sessions(last_active_at DESC);
             """
         )
         _backfill_structured_roles(conn)
@@ -1265,6 +1285,117 @@ def delete_play(ref: str) -> bool:
         return True
     except Exception:
         return False
+
+
+# ----------------------------------------------------------------------
+# Game sessions — in-flight human-play state (decisions only; env rebuilt
+# from scenario on hydration). Survives server restarts and Render redeploys.
+
+def save_game_session(doc: Dict) -> None:
+    """Insert-or-update a session row keyed on session_id. The doc carries
+    user_steps + undo_count + display_name + role + _last_step_events; meta
+    columns (scenario_id, tier, ...) are mirrored for indexing."""
+    session_id = str(doc.get("session_id") or "").strip()
+    if not session_id:
+        raise ValueError("doc.session_id required")
+    user_id = doc.get("user_id") or None
+    scenario_id = doc.get("scenario_id") or "unknown"
+    tier = doc.get("tier") or "unknown"
+    nickname = doc.get("nickname") or "anon"
+    role = doc.get("role") or ""
+    started_at = float(doc.get("started_at") or time.time())
+    last_active_at = float(doc.get("last_active_at") or started_at)
+    conn = _get_pg_conn()
+    if conn is not None:
+        with conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO game_sessions "
+                "(session_id, user_id, scenario_id, tier, nickname, role, started_at, last_active_at, doc) "
+                "VALUES (%s, %s, %s, %s, %s, %s, to_timestamp(%s), to_timestamp(%s), %s::jsonb) "
+                "ON CONFLICT (session_id) DO UPDATE SET "
+                "  user_id = EXCLUDED.user_id, "
+                "  last_active_at = EXCLUDED.last_active_at, "
+                "  doc = EXCLUDED.doc",
+                (
+                    session_id, user_id, scenario_id, tier, nickname, role,
+                    started_at, last_active_at,
+                    json.dumps(doc, ensure_ascii=False),
+                ),
+            )
+        return
+    # File fallback — one JSON per session, keyed by session_id.
+    SESSIONS_DIR.mkdir(parents=True, exist_ok=True)
+    path = SESSIONS_DIR / f"{_safe_segment(session_id)}.json"
+    path.write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def load_game_session(session_id: str) -> Optional[Dict]:
+    if not session_id:
+        return None
+    conn = _get_pg_conn()
+    if conn is not None:
+        with conn.cursor() as cur:
+            cur.execute("SELECT doc FROM game_sessions WHERE session_id = %s", (session_id,))
+            row = cur.fetchone()
+        if not row:
+            return None
+        doc = row[0]
+        if isinstance(doc, str):
+            doc = json.loads(doc)
+        return doc
+    path = SESSIONS_DIR / f"{_safe_segment(session_id)}.json"
+    if not path.exists():
+        return None
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def delete_game_session(session_id: str) -> bool:
+    if not session_id:
+        return False
+    conn = _get_pg_conn()
+    if conn is not None:
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM game_sessions WHERE session_id = %s", (session_id,))
+            return cur.rowcount > 0
+    path = SESSIONS_DIR / f"{_safe_segment(session_id)}.json"
+    if not path.exists():
+        return False
+    try:
+        path.unlink()
+        return True
+    except OSError:
+        return False
+
+
+def purge_expired_game_sessions(cutoff_ts: float) -> int:
+    """Drop sessions whose last_active_at is older than cutoff_ts (epoch
+    seconds). Best-effort cleanup so old rows don't accumulate indefinitely."""
+    conn = _get_pg_conn()
+    if conn is not None:
+        with conn.cursor() as cur:
+            cur.execute(
+                "DELETE FROM game_sessions WHERE last_active_at < to_timestamp(%s)",
+                (float(cutoff_ts),),
+            )
+            return cur.rowcount or 0
+    if not SESSIONS_DIR.exists():
+        return 0
+    removed = 0
+    for path in SESSIONS_DIR.glob("*.json"):
+        try:
+            doc = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if float(doc.get("last_active_at") or 0) < float(cutoff_ts):
+            try:
+                path.unlink()
+                removed += 1
+            except OSError:
+                pass
+    return removed
 
 
 # ----------------------------------------------------------------------

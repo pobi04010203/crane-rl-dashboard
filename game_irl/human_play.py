@@ -503,7 +503,9 @@ class PlaySession:
         # Persist the normalized decisions so undo / replay reproduces the
         # exact trajectory (including custom setup positions).
         self.user_steps.append(normalized)
-        return self.state()
+        state = self.state()
+        persist_session(self)
+        return state
 
     @_session_locked
     def undo(self) -> Dict:
@@ -512,7 +514,9 @@ class PlaySession:
         self.user_steps.pop()
         self.undo_count += 1
         self._replay()
-        return self.state()
+        state = self.state()
+        persist_session(self)
+        return state
 
     @_session_locked
     def restart(self) -> Dict:
@@ -520,7 +524,9 @@ class PlaySession:
         self.undo_count = 0
         self._last_step_events = []
         self._reset_env()
-        return self.state()
+        state = self.state()
+        persist_session(self)
+        return state
 
     @staticmethod
     def _summarize_event(e: Dict) -> Dict:
@@ -621,7 +627,82 @@ class PlaySession:
         # opaque path that load_play/list_plays will surface.
         ref = _storage.save_play(play_doc)
         self.submitted = True
+        # The session has been promoted to a permanent play row; drop the
+        # in-flight session record so it stops occupying the persistence layer.
+        try:
+            _storage.delete_game_session(self.session_id)
+        except Exception:
+            pass
         return play_doc, ref
+
+    # ------------------------------------------------------------------
+    # cross-restart persistence (env is rebuilt via replay on hydration)
+
+    def to_persisted_doc(self) -> Dict:
+        """Snapshot the fields needed to rebuild this session after a server
+        restart. Env state is omitted — it is reconstructed by replaying
+        user_steps on a fresh env (same logic as _replay)."""
+        return {
+            "session_id": self.session_id,
+            "scenario_id": self.scenario_id,
+            "tier": self.tier,
+            "nickname": self.nickname,
+            "display_name": self.display_name,
+            "role": self.role,
+            "user_id": self.user_id,
+            "started_at": float(self.started_at),
+            "last_active_at": float(self.last_active_at),
+            "user_steps": list(self.user_steps),
+            "undo_count": int(self.undo_count),
+            "submitted": bool(self.submitted),
+            # _last_step_events is purely for animation continuity. Cheap to
+            # keep but safe to drop if missing on hydration.
+            "last_step_events": list(self._last_step_events),
+        }
+
+    @classmethod
+    def from_persisted_doc(cls, doc: Dict) -> "PlaySession":
+        """Rebuild a PlaySession from a doc produced by to_persisted_doc.
+        Replays user_steps on a fresh env so the env state matches what the
+        user had when the doc was saved."""
+        user = {
+            "id": doc.get("user_id"),
+            "display_name": doc.get("display_name") or doc.get("nickname"),
+        }
+        sess = cls(
+            scenario_id=str(doc.get("scenario_id") or ""),
+            tier=str(doc.get("tier") or "unknown"),
+            nickname=str(doc.get("nickname") or "anon"),
+            role=str(doc.get("role") or ""),
+            user=user,
+        )
+        # Overwrite the freshly-generated session_id and timestamps with the
+        # persisted ones so the client's stored session_id keeps working.
+        sess.session_id = str(doc.get("session_id") or sess.session_id)
+        try:
+            sess.started_at = float(doc.get("started_at") or sess.started_at)
+        except (TypeError, ValueError):
+            pass
+        try:
+            sess.last_active_at = float(doc.get("last_active_at") or sess.last_active_at)
+        except (TypeError, ValueError):
+            pass
+        sess.undo_count = int(doc.get("undo_count") or 0)
+        sess.submitted = bool(doc.get("submitted") or False)
+        # Replay each saved step through submit_step so env state is rebuilt
+        # exactly (validation, event bookkeeping, counters all match what the
+        # user had). submit_step appends to user_steps, so clear first.
+        saved_steps = list(doc.get("user_steps") or [])
+        sess.user_steps = []
+        for step in saved_steps:
+            sess.submit_step(step)
+        # Replay populated _last_step_events from the final replayed step.
+        # Prefer the persisted animation buffer when present so the client's
+        # next animation matches the one it would have shown pre-restart.
+        persisted_last = doc.get("last_step_events")
+        if isinstance(persisted_last, list):
+            sess._last_step_events = list(persisted_last)
+        return sess
 
 
 # ----------------------------------------------------------------------
@@ -704,6 +785,23 @@ def _prune_sessions_locked(now: Optional[float] = None):
         )
         for sid, _ in oldest[:overflow]:
             _SESSIONS.pop(sid, None)
+    # Best-effort sweep of persisted rows older than the TTL so stale sessions
+    # don't accumulate forever in Postgres / disk. Failures are non-fatal.
+    try:
+        _storage.purge_expired_game_sessions(now - SESSION_TTL_SECONDS)
+    except Exception:
+        pass
+
+
+def persist_session(sess: PlaySession) -> None:
+    """Best-effort write-through to the storage layer. Called after any
+    state-mutating session op so a server restart can rehydrate from the
+    last known step. Storage errors are swallowed because losing one
+    persistence write is better than 500-ing the active gameplay request."""
+    try:
+        _storage.save_game_session(sess.to_persisted_doc())
+    except Exception:
+        pass
 
 
 def create_session(scenario_id: str, tier: str, nickname: str, role: str = "",
@@ -712,17 +810,49 @@ def create_session(scenario_id: str, tier: str, nickname: str, role: str = "",
     with _LOCK:
         _prune_sessions_locked()
         _SESSIONS[sess.session_id] = sess
+    persist_session(sess)
     return sess
 
 
 def get_session(session_id: str) -> Optional[PlaySession]:
+    """Return the session for `session_id`, falling back to the storage
+    layer when the in-memory cache misses (e.g. after a server restart).
+    Hydrated sessions are reinserted into _SESSIONS so subsequent calls
+    skip the disk hit."""
+    if not session_id:
+        return None
     with _LOCK:
-        return _SESSIONS.get(session_id)
+        sess = _SESSIONS.get(session_id)
+        if sess is not None:
+            return sess
+    try:
+        doc = _storage.load_game_session(session_id)
+    except Exception:
+        doc = None
+    if not doc or doc.get("submitted"):
+        return None
+    try:
+        sess = PlaySession.from_persisted_doc(doc)
+    except Exception:
+        # Corrupted or scenario-changed doc — drop it so the user gets a
+        # clean "session not found" rather than a permanent 500.
+        try:
+            _storage.delete_game_session(session_id)
+        except Exception:
+            pass
+        return None
+    with _LOCK:
+        _SESSIONS[sess.session_id] = sess
+    return sess
 
 
 def drop_session(session_id: str):
     with _LOCK:
         _SESSIONS.pop(session_id, None)
+    try:
+        _storage.delete_game_session(session_id)
+    except Exception:
+        pass
 
 
 def session_count() -> int:
