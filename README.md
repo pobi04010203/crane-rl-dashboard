@@ -82,6 +82,7 @@ npm run serve
 - `CRANE_PUBLIC_GAME=1`: `/api/game/*` 만 외부 공개. `/api/train/*`, `/api/auto-reward/*`, `/api/plan/run`, `/api/config`, `/api/models/*` 는 여전히 401 (토큰 미설정 + 비-loopback 차단)
 - `PYTHONUNBUFFERED=1`: 로그 즉시 flush
 - 추가로 본인 토큰을 발급해 관리자 전용 엔드포인트만 본인이 사용하려면 `CRANE_DASHBOARD_TOKEN=<random_secret>` 설정. 그러면 비-게임 엔드포인트는 `X-Crane-Token: <random_secret>` 헤더 있어야 통과.
+- 또는 `CRANE_ADMIN_EMAILS=you@example.com` 처럼 쉼표로 구분된 이메일 목록을 등록하면, 해당 이메일로 Supabase Auth 로그인한 사용자는 토큰/loopback 없이도 `/api/models/*`, `/api/train/*` 등 관리자 엔드포인트에 접근할 수 있음.
 
 ### 무료 tier 제약
 - **15분 idle 후 sleep**: 첫 요청 시 ~30초 깨어나는 동안 대기.

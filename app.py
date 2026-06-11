@@ -69,6 +69,15 @@ ALLOWED_STATIC_PATHS = {'/', '/index.html', '/hub', '/hub/', '/trainer', '/train
 PUBLIC_GAME_MODE = os.environ.get('CRANE_PUBLIC_GAME', '').strip().lower() in ('1', 'true', 'yes', 'on')
 PUBLIC_GAME_PREFIXES = ('/api/game/',)
 PUBLIC_AUTH_PREFIXES = ('/api/auth/',)
+# Admin escape hatch for hosted deployments. Set CRANE_ADMIN_EMAILS to a
+# comma-separated allowlist; matching Supabase-authenticated users count as
+# admins (same access as loopback / dashboard token) so the operator can run
+# training, list models, etc. from a browser without exposing a shared token.
+ADMIN_EMAILS = frozenset(
+    e.strip().lower()
+    for e in os.environ.get('CRANE_ADMIN_EMAILS', '').split(',')
+    if e.strip()
+)
 # In-process cache for cross-continent Postgres calls. The public custom
 # scenarios list rarely changes and is hit on every page load; without
 # this cache Render(US) ↔ Supabase(IN) round-trips dominate latency.
@@ -1115,6 +1124,21 @@ class Handler(SimpleHTTPRequestHandler):
         _send_json(self, {'ok': False, 'message': '로그인이 필요합니다.'}, 401)
         return None
 
+    def _is_admin_email_user(self):
+        """True when the current Supabase-authenticated user's email is in
+        CRANE_ADMIN_EMAILS. Falls back to False on any auth lookup error so a
+        flaky Supabase doesn't accidentally grant admin access."""
+        if not ADMIN_EMAILS:
+            return False
+        try:
+            user = self._current_user()
+        except Exception:
+            return False
+        if not user:
+            return False
+        email = (user.get('email') or '').strip().lower()
+        return bool(email) and email in ADMIN_EMAILS
+
     def _require_api_access(self):
         path = urllib.parse.urlparse(self.path).path
         if any(path.startswith(p) for p in PUBLIC_AUTH_PREFIXES):
@@ -1132,14 +1156,20 @@ class Handler(SimpleHTTPRequestHandler):
                 supplied = auth[7:].strip()
             if hmac.compare_digest(supplied, DASHBOARD_TOKEN):
                 return True
+            # A configured token doesn't preclude admin-email login; let the
+            # email allowlist through before falling out with a 401 below.
+            if self._is_admin_email_user():
+                return True
             _send_json(self, {'ok': False, 'message': 'valid X-Crane-Token required'}, 401)
             return False
         host = _host_name(self.headers.get('Host', ''))
         if (not host or _is_loopback_name(host)) and _is_loopback_client(self.client_address):
             return True
+        if self._is_admin_email_user():
+            return True
         _send_json(
             self,
-            {'ok': False, 'message': 'API disabled for non-loopback hosts unless CRANE_DASHBOARD_TOKEN is set'},
+            {'ok': False, 'message': 'API disabled for non-loopback hosts unless CRANE_DASHBOARD_TOKEN or CRANE_ADMIN_EMAILS is set'},
             401,
         )
         return False
@@ -1295,6 +1325,10 @@ class Handler(SimpleHTTPRequestHandler):
                 return True
         host = _host_name(self.headers.get('Host', ''))
         if (not host or _is_loopback_name(host)) and _is_loopback_client(self.client_address):
+            return True
+        # Admin-email login: a Supabase user whose email is in the allowlist
+        # gets the same access as a loopback session or a valid dashboard token.
+        if self._is_admin_email_user():
             return True
         return False
 
