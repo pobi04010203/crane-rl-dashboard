@@ -6401,9 +6401,14 @@ function _hardConflictDetail(a, b){
 }
 
 function _conflictsForOutcome(subject, excludeCraneId){
+  // A crane can't be in two places at once, so its own past events can never
+  // overlap with its current selection. Without this filter, sub-second
+  // rounding in candidates_by_crane vs. interference_events makes the new
+  // candidate's liftStart appear strictly less than the prior event's
+  // liftFinish, triggering a phantom C↔C/L (확정) warning.
   const others = [
     ..._selectedInterferenceOutcomes(excludeCraneId),
-    ..._acceptedInterferenceOutcomes(),
+    ..._acceptedInterferenceOutcomes().filter(o => o.craneId !== excludeCraneId),
   ];
   return others.map(o => _hardConflictDetail(subject, o)).filter(Boolean);
 }
@@ -6432,6 +6437,9 @@ function _hardConflictDetails(){
       if(detail) details.push(detail);
     }
     accepted.forEach(event => {
+      // Same crane against its own past event is physically impossible —
+      // see _conflictsForOutcome for the rounding edge case this guards.
+      if(event.craneId === selected[i].craneId) return;
       const detail = _hardConflictDetail(selected[i], event);
       if(detail) details.push(detail);
     });
