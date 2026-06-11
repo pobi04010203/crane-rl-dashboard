@@ -1365,7 +1365,7 @@
         <button class="good" onclick="launchCurriculumRun()">커리큘럼 학습 시작</button>
       </div>
     </details>
-    <p id="trainStatus" class="note">학습 대기 중입니다. 대시보드는 서버(<code>npm run serve</code> 또는 <code>python3 app.py</code>)로 열어야 학습 실행 버튼이 동작합니다.</p>
+    <p id="trainStatus" class="note">학습 대기 중입니다. 로컬에서는 <code>npm run serve</code> 또는 <code>python3 app.py</code>로 연 대시보드여야 학습 실행 버튼이 동작합니다. Render 배포에서는 <code>CRANE_ADMIN_EMAILS</code>에 등록된 이메일로 Supabase 로그인된 사용자만 실행할 수 있습니다.</p>
     <div id="trainCommand" class="mono">실행 명령 미리보기가 여기에 표시됩니다.</div>
     <div id="trainProgressPanel" style="display:none;margin-top:14px">
       <h3>실시간 학습 추이</h3>
@@ -4044,7 +4044,7 @@ async function trainFromCurrentLayout(){
     if(trainPollTimer) clearInterval(trainPollTimer);
     trainPollTimer = setInterval(pollTrainingStatus, 1000);
     await pollTrainingStatus();
-  } catch(e){ $('planStatus').textContent = `학습 시작 실패: ${e.message}. 서버로 열었는지 확인하세요.`; }
+  } catch(e){ $('planStatus').textContent = `학습 시작 실패: ${e.message}. (로컬: npm run serve / python3 app.py · Render: 로그인 후 CRANE_ADMIN_EMAILS 등록)`; }
 }
 async function runPlanningAgent(){
   applySelectedModelPlanConfig();
@@ -4921,7 +4921,7 @@ async function loadTrainingDefaults(){try{
   const rr=c.restricted_random||c.restrictedRandom; if(rr && typeof rr==='object'){if(rr.enabled){const tog=$('trUseRestricted'); if(tog) tog.checked=true; const radio=document.querySelector('input[name="trRestrictedMode"][value="random"]'); if(radio) radio.checked=true;} if(rr.count_min!=null) setVal('trRRCountMin',rr.count_min); if(rr.count_max!=null) setVal('trRRCountMax',rr.count_max); if(rr.width_min!=null) setVal('trRRWidthMin',rr.width_min); if(rr.width_max!=null) setVal('trRRWidthMax',rr.width_max); if(rr.height_min!=null) setVal('trRRHeightMin',rr.height_min); if(rr.height_max!=null) setVal('trRRHeightMax',rr.height_max);}
   _refreshTrainRestrictedUI(); drawPlanEditor();
   $('trainStatus').textContent='현재 config를 대시보드 입력값으로 불러왔습니다.'; renderTrainingCommand();
-}catch(e){$('trainStatus').textContent=`config 로드 실패: ${e.message}. 서버로 열었는지 확인하세요.`;}}
+}catch(e){$('trainStatus').textContent=`config 로드 실패: ${e.message}. (로컬: npm run serve / python3 app.py · Render: 로그인 후 CRANE_ADMIN_EMAILS 등록)`;}}
 function renderTrainingCommand(){const p=trainingPayload(); const outdir=`python_mappo/dashboard_runs/run_YYYYMMDD_HHMMSS`; const cmd=`python3 -m python_mappo.train --config ${outdir}/config.yaml --episodes ${p.episodes} --outdir ${outdir} --validation-start ${p.validation_seed_start} --validation-count ${p.validation_seed_count} --unseen-start ${p.unseen_seed_start} --unseen-count ${p.unseen_seed_count} --final-eval-max 1 --skip-final-checkpoint-eval`; const loadLine=`하중: 기본 ${fmt(p.default_lift_weight_t,1)}t · 범위 ${fmt(p.lift_weight_min_t,1)}~${fmt(p.lift_weight_max_t,1)}t · 정격곡선 ${p.crane_capacity_curve?.length||0}점`; $('trainCommand').textContent=`${loadLine}\n보상함수: R = ${p.r_single}*complete + ${p.r_all}*allDone + ${p.r_same}*sameRadius + (${p.p_idle})*idle + (${p.p_inter_soft})*soft + (${p.p_time})*taskTime + (${p.p_move})*moveDistance\n\n${cmd}`;}
 let currentJobId=null, trainPollTimer=null, trainProgress=[], _trainCompletionAnnouncedJobId=null;
 function resetTrainProgress(){trainProgress=[]; const p=$('trainProgressPanel'); if(p)p.style.display='none'; const cv=$('trainEpisodePreview'); if(cv){const ctx=cv.getContext('2d'); ctx.clearRect(0,0,cv.width,cv.height);} const lbl=$('trainPreviewLabel'); if(lbl) lbl.textContent='-'; setTrainProgressBar(0,false);}
@@ -5037,10 +5037,10 @@ async function launchCurriculumRun(){
     trainPollTimer = setInterval(pollTrainingStatus, 1000);
     await pollTrainingStatus();
   } catch(e){
-    $('trainStatus').textContent = `커리큘럼 학습 시작 실패: ${e.message}. 서버로 열었는지 확인하세요.`;
+    $('trainStatus').textContent = `커리큘럼 학습 시작 실패: ${e.message}. (로컬: npm run serve / python3 app.py · Render: 로그인 후 CRANE_ADMIN_EMAILS 등록)`;
   }
 }
-async function launchPyTorchRun(){renderTrainingCommand(); resetTrainProgress(); try{const r=await fetch('/api/train/start',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(trainingPayload())}); const data=await r.json(); if(!data.ok)throw new Error(data.message||'start failed'); currentJobId=data.job.jobId; $('trainStatus').textContent=`학습 시작: ${currentJobId}`; $('trainLog').textContent=data.job.command||''; if(trainPollTimer)clearInterval(trainPollTimer); trainPollTimer=setInterval(pollTrainingStatus,2000); await pollTrainingStatus();}catch(e){$('trainStatus').textContent=`학습 시작 실패: ${e.message}. npm run serve/python3 app.py로 연 대시보드인지 확인하세요.`;}}
+async function launchPyTorchRun(){renderTrainingCommand(); resetTrainProgress(); try{const r=await fetch('/api/train/start',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(trainingPayload())}); const data=await r.json(); if(!data.ok)throw new Error(data.message||'start failed'); currentJobId=data.job.jobId; $('trainStatus').textContent=`학습 시작: ${currentJobId}`; $('trainLog').textContent=data.job.command||''; if(trainPollTimer)clearInterval(trainPollTimer); trainPollTimer=setInterval(pollTrainingStatus,2000); await pollTrainingStatus();}catch(e){$('trainStatus').textContent=`학습 시작 실패: ${e.message}. (로컬: npm run serve / python3 app.py · Render: 로그인 후 CRANE_ADMIN_EMAILS 등록)`;}}
 async function pollTrainingStatus(){try{const sinceQ=`since=${trainProgress.length}`; const url=currentJobId?`/api/train/status?jobId=${encodeURIComponent(currentJobId)}&${sinceQ}`:`/api/train/status?${sinceQ}`; const r=await fetch(url); const data=await r.json(); if(!data.ok)throw new Error(data.message||'status failed'); const j=data.job; currentJobId=j.jobId;
     const newCount = Array.isArray(j.progress) ? j.progress.length : 0;
     if(newCount){trainProgress=trainProgress.concat(j.progress);}
