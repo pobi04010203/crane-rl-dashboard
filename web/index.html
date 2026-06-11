@@ -4582,14 +4582,78 @@ function applySelectedModelPlanConfig(){
   return applied;
 }
 function _planOptionLabel(m){const meta=m.meta||{}; const lbl=meta.label&&meta.label.name?`[${meta.label.name}] `:''; const dim=(meta.num_cranes!=null&&meta.num_lifts!=null)?` · ${meta.num_cranes}C×${meta.num_lifts}L`:''; const k=meta.candidate_k!=null?` K=${meta.candidate_k}`:''; const time=(meta.fixed_duration!=null||meta.setup_time!=null||meta.teardown_time!=null)?` · T ${_fmtNum(meta.fixed_duration,1)}/${_fmtNum(meta.setup_time,1)}/${_fmtNum(meta.teardown_time,1)}`:''; const load=(meta.lift_weight_min_t!=null||meta.lift_weight_max_t!=null)?` · load ${_fmtNum(meta.lift_weight_min_t,1)}-${_fmtNum(meta.lift_weight_max_t,1)}t`:''; const val=(meta.autoRewardScore!=null)?` · Score ${(+meta.autoRewardScore).toFixed(1)}`:((meta.validationMakespan!=null)?` · Val ${(+meta.validationMakespan).toFixed(1)}`:((meta.bestMakespan!=null)?` · Best ${(+meta.bestMakespan).toFixed(1)}`:'')); return `${lbl}${m.path}${dim}${k}${time}${load}${val}`;}
-async function loadModelList(){try{const r=await fetch('/api/models/list'); const data=await r.json(); if(!data.ok) throw new Error(data.message||'failed'); _modelCache = data.models||[];
+async function loadModelList(){
+  // Defensive diagnostics: previous version only surfaced `e.message`, which
+  // is empty for some fetch failures and unhelpful for HTML 500 bodies.
+  // Capture the status + a short body snippet whenever we leave the happy
+  // path so users get an actionable "목록 로드 실패: HTTP 502 ..." message
+  // instead of a bare "목록 로드 실패:".
+  const _failDropdowns = msg => {
+    const sel = $('trainInitModelPath');
+    if(sel) sel.innerHTML = `<option value="">${_escHtml(`목록 로드 실패: ${msg}`)}</option>`;
+    const psel = $('planModelPath');
+    if(psel) psel.innerHTML = `<option value="">${_escHtml(`목록 로드 실패: ${msg}`)}</option>`;
+  };
+  let r;
+  try {
+    r = await fetch('/api/models/list');
+  } catch(e) {
+    console.error('loadModelList: network error', e);
+    _failDropdowns(`네트워크 오류 (${e.message || e.name || 'fetch failed'}). 서버가 응답하지 않거나 연결이 끊겼습니다.`);
+    return [];
+  }
+  const status = r.status;
+  let bodyText;
+  try {
+    bodyText = await r.text();
+  } catch(e) {
+    console.error('loadModelList: response body read failed', e);
+    _failDropdowns(`HTTP ${status} 응답을 읽을 수 없음 (${e.message || 'body read failed'}).`);
+    return [];
+  }
+  let data;
+  try {
+    data = JSON.parse(bodyText);
+  } catch(e) {
+    console.error('loadModelList: non-JSON response', {status, bodyText});
+    const snippet = (bodyText || '').slice(0, 200).replace(/\s+/g, ' ').trim();
+    _failDropdowns(`HTTP ${status} ${r.statusText || ''} — JSON 아님 (${snippet || '빈 응답'}).`);
+    return [];
+  }
+  if(!r.ok || !data.ok){
+    console.error('loadModelList: server returned error', {status, data});
+    _failDropdowns(`HTTP ${status} — ${data.message || r.statusText || 'failed'}`);
+    return [];
+  }
+  _modelCache = data.models || [];
   // Pickers for actions that need the actual file (training resume, AI plan)
   // exclude DB-only entries; the model manager table still shows them so the
   // user can see what existed.
-  const loadable = _modelCache.filter(m=>m.file_present !== false);
-  const sel=$('trainInitModelPath'); if(sel){const prev=sel.value; sel.innerHTML = loadable.length ? loadable.map(m=>{const dt=new Date(m.mtime*1000).toLocaleString(); const label=(m.meta&&m.meta.label&&m.meta.label.name)?` [${m.meta.label.name}]`:''; return `<option value="${_escHtml(m.path)}">${_escHtml(`${m.path}${label} · ${dt}`)}</option>`;}).join('') : '<option value="">(.pt 파일을 찾을 수 없음)</option>'; if(prev && loadable.some(m=>m.path===prev)) sel.value=prev;}
-  const psel=$('planModelPath'); if(psel){const prevPlan=psel.value||DEFAULT_PLAN_MODEL; psel.innerHTML = loadable.length ? loadable.map(m=>`<option value="${_escHtml(m.path)}">${_escHtml(_planOptionLabel(m))}</option>`).join('') : '<option value="">(.pt 파일을 찾을 수 없음)</option>'; if(prevPlan && loadable.some(m=>m.path===prevPlan)) psel.value=prevPlan; else if(loadable.length) psel.value=loadable[0].path; updatePlanModelInfo();}
-  return _modelCache;}catch(e){const sel=$('trainInitModelPath'); if(sel) sel.innerHTML=`<option value="">${_escHtml(`목록 로드 실패: ${e.message}`)}</option>`; const psel=$('planModelPath'); if(psel) psel.innerHTML=`<option value="">${_escHtml(`목록 로드 실패: ${e.message}`)}</option>`; return [];}}
+  const loadable = _modelCache.filter(m => m.file_present !== false);
+  const sel = $('trainInitModelPath');
+  if(sel){
+    const prev = sel.value;
+    sel.innerHTML = loadable.length
+      ? loadable.map(m => {
+          const dt = new Date(m.mtime * 1000).toLocaleString();
+          const label = (m.meta && m.meta.label && m.meta.label.name) ? ` [${m.meta.label.name}]` : '';
+          return `<option value="${_escHtml(m.path)}">${_escHtml(`${m.path}${label} · ${dt}`)}</option>`;
+        }).join('')
+      : '<option value="">(.pt 파일을 찾을 수 없음)</option>';
+    if(prev && loadable.some(m => m.path === prev)) sel.value = prev;
+  }
+  const psel = $('planModelPath');
+  if(psel){
+    const prevPlan = psel.value || DEFAULT_PLAN_MODEL;
+    psel.innerHTML = loadable.length
+      ? loadable.map(m => `<option value="${_escHtml(m.path)}">${_escHtml(_planOptionLabel(m))}</option>`).join('')
+      : '<option value="">(.pt 파일을 찾을 수 없음)</option>';
+    if(prevPlan && loadable.some(m => m.path === prevPlan)) psel.value = prevPlan;
+    else if(loadable.length) psel.value = loadable[0].path;
+    updatePlanModelInfo();
+  }
+  return _modelCache;
+}
 function updatePlanModelLoadInfo(meta=null){
   const textBox=$('planModelLoadInfoText'); if(!textBox)return;
   if(!meta){textBox.textContent='선택한 모델의 하중 범위와 정격하중 곡선이 여기에 표시됩니다.'; drawPlanCapacityCurvePreview(null); return;}
