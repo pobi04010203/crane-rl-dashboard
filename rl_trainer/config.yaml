@@ -15,17 +15,24 @@ lift_setup_area_angles: 16
 default_lift_weight_t: 15.0
 lift_weight_min_t: 5.0
 lift_weight_max_t: 30.0
-# 50t급 단일 크레인 타입의 정격하중 곡선 예시입니다.
-# 실제 현장/장비 제조사 chart 값으로 교체해서 사용하세요.
-# 각 점은 {radius: 작업반경(m), capacityT: 해당 반경 정격하중(t)} 입니다.
-crane_capacity_curve:
-  - {radius: 3.0, capacityT: 50.0}
-  - {radius: 5.0, capacityT: 45.0}
-  - {radius: 8.0, capacityT: 32.0}
-  - {radius: 10.0, capacityT: 25.0}
-  - {radius: 12.0, capacityT: 20.0}
-  - {radius: 15.0, capacityT: 14.0}
-  - {radius: 18.0, capacityT: 10.0}
+# 2.5D 양중물 높이(m). 학습 시 양중물마다 [lift_z_min, lift_z_max]에서 무작위로
+# 도착 높이가 뽑힙니다. 0/0 이면 평지(높이 무시) — 기존 2D 학습과 동일.
+lift_z_min: 0.0
+lift_z_max: 18.0
+# 2D 정격하중표(붐길이 × 작업반경) — 모바일 크레인 표준 형식.
+# 붐을 길게 뽑을수록(=더 높이/멀리 닿을수록) 같은 반경에서 정격하중이 줄어듭니다.
+# 반경 R·높이 H에 닿으려면 붐 슬랜트 길이 sqrt(R²+H²)가 필요하고, 그 길이를 커버하는
+# 가장 짧은 붐의 곡선에서 반경 R의 정격하중을 읽습니다. 가장 긴 붐(38m)이 도달 한계.
+# crane_capacity_curve(1D)가 함께 있으면 이 chart가 우선합니다. ~50t급 예시.
+crane_capacity_chart:
+  - boom_len: 13.0
+    curve: [[3, 50], [6, 42], [9, 33], [12, 26]]
+  - boom_len: 20.0
+    curve: [[3, 46], [6, 37], [9, 29], [12, 23], [15, 17], [18, 13]]
+  - boom_len: 30.0
+    curve: [[3, 40], [6, 31], [9, 24], [12, 18], [15, 13], [18, 9]]
+  - boom_len: 40.0
+    curve: [[3, 34], [6, 25], [9, 18], [12, 14], [15, 9], [18, 6]]
 candidate_k: 5
 max_steps: 220
 base_seed: 101

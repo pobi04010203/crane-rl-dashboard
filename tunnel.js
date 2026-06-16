@@ -7,7 +7,7 @@ const localtunnel = require('localtunnel');
     if (!process.env.CRANE_DASHBOARD_TOKEN) {
       throw new Error('Public tunnel requires CRANE_DASHBOARD_TOKEN for API protection.');
     }
-    const tunnel = await localtunnel({ port: 8000 });
+    const tunnel = await localtunnel({ port: 8765 });
     console.log('PUBLIC_URL=' + tunnel.url);
     const heartbeat = setInterval(() => console.log('heartbeat ' + new Date().toISOString()), 30000);
     tunnel.on('close', () => {

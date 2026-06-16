@@ -22,6 +22,8 @@ class Crane:
     available: float = 0.0
     jobs: int = 0
     type: str = 'default'  # framework hook for multi-type support; see cfg['crane_types']
+    boom_len: float = 0.0   # luffing boom length in metres; 0 = 2D mode (no height constraint)
+    ground_z: float = 0.0   # crane ground elevation (m); used when site is not flat
 
 
 @dataclass
@@ -32,6 +34,7 @@ class Lift:
     weight_t: float = 10.0
     done: bool = False
     assigned: Optional[str] = None
+    z: float = 0.0       # placement height above ground (m) — the point the crane services
 
 
 class CraneSchedulingEnv:
@@ -58,9 +61,23 @@ class CraneSchedulingEnv:
         self.lift_weight_max_t = max(0.0, min(50.0, float(cfg.get('lift_weight_max_t', cfg.get('lift_weight_max', self.default_lift_weight_t)))))
         if self.lift_weight_max_t < self.lift_weight_min_t:
             self.lift_weight_min_t, self.lift_weight_max_t = self.lift_weight_max_t, self.lift_weight_min_t
+        # 2.5D height config: lift z range for random generation, default crane boom length
+        self.lift_z_min = max(0.0, float(cfg.get('lift_z_min', 0.0)))
+        self.lift_z_max = max(0.0, float(cfg.get('lift_z_max', 0.0)))
+        if self.lift_z_max < self.lift_z_min:
+            self.lift_z_min, self.lift_z_max = self.lift_z_max, self.lift_z_min
+        self.default_boom_len = max(0.0, float(cfg.get('crane_boom_len', cfg.get('boom_len', 0.0))))
         self.crane_capacity_curve = self._normalize_capacity_curve(
             cfg.get('crane_capacity_curve') or cfg.get('rated_load_curve') or cfg.get('ratedLoadCurve')
         )
+        # 2D rated-load chart (boom-length × radius), the industry-standard mobile-crane
+        # format: one capacity-vs-radius curve per boom length. When present it supersedes
+        # the 1D curve — a taller lift forces a longer boom, which derates capacity at the
+        # same horizontal radius. The chart's longest boom also sets the reach limit.
+        self.crane_capacity_chart = self._normalize_capacity_chart(
+            cfg.get('crane_capacity_chart') or cfg.get('rated_load_chart') or cfg.get('ratedLoadChart')
+        )
+        self.chart_max_boom = self.crane_capacity_chart[-1][0] if self.crane_capacity_chart else 0.0
         self.max_steps = int(cfg.get('max_steps', 220))
         # Site dimensions in world units (meters). Default 100x100 matches the
         # original dashboard convention. Changing this requires retraining: a
@@ -178,7 +195,10 @@ class CraneSchedulingEnv:
                         y = min(y_hi, max(y_lo, ay + self._rand(-jitter, jitter)))
                     if not self._point_in_restricted(x, y):
                         break
-                self.cranes.append(Crane(str(c.get('id', f'C{i+1}')), x, y, x, y, type=str(c.get('type', self.default_crane_type))))
+                self.cranes.append(Crane(str(c.get('id', f'C{i+1}')), x, y, x, y,
+                                         type=str(c.get('type', self.default_crane_type)),
+                                         boom_len=self._crane_boom_len_from_dict(c),
+                                         ground_z=max(0.0, float(c.get('ground_z', c.get('groundZ', 0.0))))))
             self.lifts = []
             for i, l in enumerate(anchor_lifts):
                 ax, ay = float(l.get('x', 0.5 * self.site_width)), float(l.get('y', 0.5 * self.site_height))
@@ -187,7 +207,8 @@ class CraneSchedulingEnv:
                     y = min(y_hi, max(y_lo, ay + self._rand(-jitter, jitter)))
                 else:
                     x, y = ax, ay
-                self.lifts.append(Lift(str(l.get('id', f'L{i+1}')), x, y, self._lift_weight_from_dict(l)))
+                self.lifts.append(Lift(str(l.get('id', f'L{i+1}')), x, y, self._lift_weight_from_dict(l),
+                                       z=self._lift_z_from_dict(l)))
             return self.observe()
         self.restricted_zones = self._normalize_restricted_zones(self.cfg.get('restricted_zones') or self.cfg.get('restrictedZones') or [])
         random_zones = self._maybe_random_restricted_zones()
@@ -203,9 +224,12 @@ class CraneSchedulingEnv:
                 x, y = self._rand(x_lo, x_hi), self._rand(y_lo, y_hi)
                 if not self._point_in_restricted(x, y):
                     break
-            self.cranes.append(Crane(f'C{i+1}', x, y, x, y, type=self.default_crane_type))
+            self.cranes.append(Crane(f'C{i+1}', x, y, x, y, type=self.default_crane_type,
+                                     boom_len=self.default_boom_len))
         self.lifts = [
-            Lift(f'L{i+1}', self._rand(x_lo, x_hi), self._rand(y_lo, y_hi), self._sample_lift_weight())
+            Lift(f'L{i+1}', self._rand(x_lo, x_hi), self._rand(y_lo, y_hi),
+                 self._sample_lift_weight(),
+                 z=self._sample_lift_z())
             for i in range(self.nL)
         ]
         return self.observe()
@@ -215,12 +239,73 @@ class CraneSchedulingEnv:
             return self._rand(self.lift_weight_min_t, self.lift_weight_max_t)
         return max(0.0, min(50.0, self.default_lift_weight_t))
 
+    def _sample_lift_z(self) -> float:
+        if self.lift_z_max > self.lift_z_min:
+            return self._rand(self.lift_z_min, self.lift_z_max)
+        return self.lift_z_min
+
     def _lift_weight_from_dict(self, lift: Dict) -> float:
         raw = lift.get('weightT', lift.get('weight_t', lift.get('weight', lift.get('loadWeightT', lift.get('load_weight_t', self.default_lift_weight_t)))))
         try:
             return max(0.0, min(50.0, float(raw)))
         except (TypeError, ValueError):
             return max(0.0, min(50.0, self.default_lift_weight_t))
+
+    def _lift_z_from_dict(self, lift: Dict) -> float:
+        """Read the lift's placement height from a dict. Accepts `z`/`height` and,
+        for back-compat with older from→to data, `z_to`/`z_from` (takes the max,
+        which was the governing height under the old two-value model)."""
+        aliases = ('z', 'height', 'zTo', 'z_to', 'toHeight', 'zFrom', 'z_from')
+        best = 0.0
+        seen = False
+        for alias in aliases:
+            v = lift.get(alias)
+            if v is not None:
+                try:
+                    best = max(best, float(v)) if seen else float(v)
+                    seen = True
+                except (TypeError, ValueError):
+                    pass
+        return max(0.0, best)
+
+    def _crane_boom_len_from_dict(self, c: Dict) -> float:
+        """Read boom_len from a crane dict, with fallback to env default."""
+        raw = c.get('boom_len', c.get('boomLen', c.get('boom_length', self.default_boom_len)))
+        try:
+            return max(0.0, float(raw))
+        except (TypeError, ValueError):
+            return max(0.0, self.default_boom_len)
+
+    def _delta_z(self, crane: Crane, lift: Lift) -> float:
+        """Placement height above the crane's ground level (m). The boom tip must
+        reach this height to service the lift point."""
+        return getattr(lift, 'z', 0.0) - getattr(crane, 'ground_z', 0.0)
+
+    def _effective_max_boom(self, crane: Crane) -> float:
+        """Longest boom available to this crane. The 2D chart's longest boom wins
+        when a chart is configured; otherwise the crane's own boom_len (simple
+        reach-only mode); 0 means no height constraint (pure 2D)."""
+        if self.crane_capacity_chart:
+            return self.chart_max_boom
+        return getattr(crane, 'boom_len', 0.0)
+
+    def _boom_reach_radius(self, crane: Crane, lift: Lift) -> float:
+        """Max horizontal reach radius after accounting for required lift height.
+
+        A mobile crane's luffing boom of length L angled to reach height delta_z
+        has max horizontal reach sqrt(L² - delta_z²).  Returns crane_radius when
+        no boom is configured (2D mode) or no height is required.  Returns -1.0
+        when the boom is too short to reach the required height (impossible).
+        """
+        boom_len = self._effective_max_boom(crane)
+        if boom_len <= 0.0:
+            return self.crane_radius  # 2D fallback — no height constraint
+        delta_z = self._delta_z(crane, lift)
+        if delta_z <= 0.0:
+            return self.crane_radius  # crane is above or at the target height
+        if delta_z >= boom_len:
+            return -1.0  # boom physically cannot reach this height
+        return min(self.crane_radius, math.sqrt(boom_len ** 2 - delta_z ** 2))
 
     def _normalize_capacity_curve(self, raw_curve) -> List[Tuple[float, float]]:
         """Return sorted (radius, capacity_t) points for the single crane type.
@@ -252,11 +337,39 @@ class CraneSchedulingEnv:
                 dedup.append((r, cap))
         return dedup
 
-    def _capacity_at_radius(self, radius: float) -> Optional[float]:
+    def _normalize_capacity_chart(self, raw_chart) -> List[Tuple[float, List[Tuple[float, float]]]]:
+        """Return sorted [(boom_len, curve), ...] for the 2D rated-load chart.
+
+        Each entry pairs a boom length (m) with its own capacity-vs-radius curve,
+        mirroring a real mobile-crane load chart (one column per boom length).
+        Accepts list-of-pairs `[[boom, [[r,c],...]], ...]` or list-of-dicts
+        `[{"boom_len":20,"curve":[...]}, ...]`. Sorted ascending by boom length so
+        the lookup can pick the shortest boom that reaches a required slant range.
+        """
+        out: List[Tuple[float, List[Tuple[float, float]]]] = []
+        for entry in raw_chart or []:
+            try:
+                if isinstance(entry, dict):
+                    bl = float(entry.get('boom_len', entry.get('boomLen', entry.get('boom'))))
+                    curve_raw = entry.get('curve', entry.get('points', entry.get('capacity_curve')))
+                else:
+                    bl = float(entry[0])
+                    curve_raw = entry[1]
+            except (TypeError, ValueError, IndexError, KeyError):
+                continue
+            if not math.isfinite(bl) or bl <= 0.0:
+                continue
+            curve = self._normalize_capacity_curve(curve_raw)
+            if curve:
+                out.append((bl, curve))
+        out.sort(key=lambda e: e[0])
+        return out
+
+    @staticmethod
+    def _capacity_from_curve(pts: List[Tuple[float, float]], radius: float) -> Optional[float]:
         # Stair (step) interpretation matching the dashboard preview: for r in
         # (r_{i-1}, r_i] the capacity drops to c_i — i.e. between tabulated points
         # we conservatively use the lower-capacity (larger-radius) endpoint.
-        pts = self.crane_capacity_curve
         if not pts:
             return None
         r = max(0.0, float(radius))
@@ -266,6 +379,29 @@ class CraneSchedulingEnv:
             if r1 < r <= r2:
                 return c2
         return None
+
+    def _capacity_at_radius(self, radius: float) -> Optional[float]:
+        """1D capacity lookup (horizontal radius only). Used for the legacy curve
+        and as the per-boom-length lookup inside the 2D chart."""
+        return self._capacity_from_curve(self.crane_capacity_curve, radius)
+
+    def _capacity_at(self, radius: float, delta_z: float) -> Optional[float]:
+        """Height-aware capacity (t) at a given horizontal radius.
+
+        With a 2D chart: reaching horizontal radius R at height delta_z requires a
+        boom of slant length L = sqrt(R² + delta_z²). The crane extends to the
+        SHORTEST chart boom that covers L (shortest boom = most capacity), then we
+        read capacity at radius R from that boom's curve. Returns None when no
+        boom is long enough (infeasible). Without a chart this reduces to the 1D
+        curve — height then only limits reach (handled separately), not the rating.
+        """
+        if self.crane_capacity_chart:
+            l_req = math.hypot(max(0.0, float(radius)), max(0.0, float(delta_z)))
+            for boom_len, curve in self.crane_capacity_chart:
+                if boom_len + 1e-9 >= l_req:
+                    return self._capacity_from_curve(curve, radius)
+            return None  # no boom long enough → cannot reach this radius/height
+        return self._capacity_at_radius(radius)
 
     def _max_radius_for_weight(self, weight_t: float) -> float:
         # Step semantics: in (r_{i-1}, r_i] the rating is c_i, so a lift of weight w
@@ -285,8 +421,49 @@ class CraneSchedulingEnv:
             return -1.0
         return min(self.crane_radius, max(0.0, best))
 
-    def _lift_max_radius(self, lift: Lift) -> float:
-        return self._max_radius_for_weight(getattr(lift, 'weight_t', self.default_lift_weight_t))
+    def _max_radius_chart(self, weight_t: float, delta_z: float) -> float:
+        """Max horizontal radius where weight_t is liftable at height delta_z, using
+        the 2D chart. capacity_at(R) is monotonically non-increasing in R (larger R
+        forces a longer boom AND moves out the radius axis — both derate), so we
+        binary-search the feasibility threshold. Returns -1.0 if infeasible even at
+        radius 0 or if the height exceeds the longest boom."""
+        w = max(0.0, float(weight_t))
+        dz = max(0.0, float(delta_z))
+        if dz >= self.chart_max_boom:
+            return -1.0  # even the longest boom can't reach this height
+        r_reach = math.sqrt(self.chart_max_boom ** 2 - dz ** 2)
+        hi = min(self.crane_radius, r_reach)
+        cap0 = self._capacity_at(0.0, dz)
+        if cap0 is None or cap0 + 1e-9 < w:
+            return -1.0  # cannot lift even directly overhead
+        cap_hi = self._capacity_at(hi, dz)
+        if cap_hi is not None and cap_hi + 1e-9 >= w:
+            return hi  # feasible all the way to the reach limit
+        lo = 0.0
+        for _ in range(40):  # ~1e-12 m precision on a 100 m site
+            mid = 0.5 * (lo + hi)
+            cap = self._capacity_at(mid, dz)
+            if cap is not None and cap + 1e-9 >= w:
+                lo = mid
+            else:
+                hi = mid
+        return lo
+
+    def _lift_max_radius(self, crane: Crane, lift: Lift) -> float:
+        """Max horizontal lifting radius for this crane+lift, combining rated load
+        and (when configured) boom-reach height limits. -1.0 means infeasible.
+
+        Chart mode: capacity is derated by the boom length the height forces.
+        Curve mode: 1D weight radius, then capped by the boom-reach radius.
+        """
+        weight = getattr(lift, 'weight_t', self.default_lift_weight_t)
+        if self.crane_capacity_chart:
+            return self._max_radius_chart(weight, self._delta_z(crane, lift))
+        weight_max_r = self._max_radius_for_weight(weight)
+        boom_max_r = self._boom_reach_radius(crane, lift)
+        if weight_max_r < -1e-9 or boom_max_r < -1e-9:
+            return -1.0
+        return min(weight_max_r, boom_max_r)
 
     def _normalize_restricted_zones(self, zones: Optional[List[Dict]]) -> List[Dict]:
         out = []
@@ -456,7 +633,10 @@ class CraneSchedulingEnv:
             sy = float(c.get('setup_y', c.get('setupY', y)))
             if self._point_in_restricted(sx, sy) or self._point_in_restricted(x, y):
                 invalid_cranes.append(str(c.get('id', f'C{i+1}')))
-            self.cranes.append(Crane(str(c.get('id', f'C{i+1}')), x, y, sx, sy, type=str(c.get('type', self.default_crane_type))))
+            self.cranes.append(Crane(str(c.get('id', f'C{i+1}')), x, y, sx, sy,
+                                     type=str(c.get('type', self.default_crane_type)),
+                                     boom_len=self._crane_boom_len_from_dict(c),
+                                     ground_z=max(0.0, float(c.get('ground_z', c.get('groundZ', 0.0))))))
         if invalid_cranes:
             raise ValueError('크레인 초기/setup 위치가 제한 구역 안에 있습니다: ' + ', '.join(invalid_cranes))
         self.lifts = []
@@ -466,6 +646,7 @@ class CraneSchedulingEnv:
                 float(l.get('x', 20+i*5)),
                 float(l.get('y', 40)),
                 self._lift_weight_from_dict(l),
+                z=self._lift_z_from_dict(l),
             ))
         return self.observe()
 
@@ -509,7 +690,7 @@ class CraneSchedulingEnv:
         candidates = []
         fallback_candidates = []
         d = dist(cur, lp)
-        max_radius = self._lift_max_radius(lift)
+        max_radius = self._lift_max_radius(crane, lift)
         if max_radius < -1e-9:
             return crane.setup_x, crane.setup_y, True, True, [], 0.0
         # Legal setup region is the whole disk(lift, max_radius). `inner_fraction`
@@ -642,10 +823,13 @@ class CraneSchedulingEnv:
         lift_start = setup_start + setup
         finish = lift_start + self.fixed_duration
         weight_t = max(0.0, min(50.0, float(getattr(l, 'weight_t', self.default_lift_weight_t))))
-        max_radius = self._lift_max_radius(l)
+        delta_z = self._delta_z(c, l)
+        max_radius = self._lift_max_radius(c, l)
+        boom_max_r = self._boom_reach_radius(c, l)
         actual = dist((sx, sy), (l.x, l.y))
-        capacity_at_actual = self._capacity_at_radius(actual)
+        capacity_at_actual = self._capacity_at(actual, delta_z)
         capacity_margin = None if capacity_at_actual is None else capacity_at_actual - weight_t
+        required_boom = math.hypot(actual, max(0.0, delta_z))
         if (not restricted) and max_radius < -1e-9:
             restricted = True
         if (not restricted) and actual > max_radius + 1e-6:
@@ -659,6 +843,8 @@ class CraneSchedulingEnv:
             start=start, finish=finish, actual=actual, maxRadius=max_radius,
             weightT=weight_t, capacityAtActual=capacity_at_actual, capacityMargin=capacity_margin,
             restricted=restricted,
+            z=getattr(l, 'z', 0.0),
+            boomReachRadius=boom_max_r, requiredBoomLen=required_boom,
             teardownStart=teardown_start, teardownFinish=travel_start,
             travelStart=travel_start, travelFinish=setup_start,
             setupStart=setup_start, setupFinish=lift_start,
@@ -697,10 +883,13 @@ class CraneSchedulingEnv:
         lift_start = setup_start + setup
         finish = lift_start + self.fixed_duration
         weight_t = max(0.0, min(50.0, float(getattr(l, 'weight_t', self.default_lift_weight_t))))
-        max_radius = self._lift_max_radius(l)
+        delta_z = self._delta_z(c, l)
+        max_radius = self._lift_max_radius(c, l)
+        boom_max_r = self._boom_reach_radius(c, l)
         actual = dist((sx, sy), (l.x, l.y))
-        capacity_at_actual = self._capacity_at_radius(actual)
+        capacity_at_actual = self._capacity_at(actual, delta_z)
         capacity_margin = None if capacity_at_actual is None else capacity_at_actual - weight_t
+        required_boom = math.hypot(actual, max(0.0, delta_z))
         out_of_bounds = not (0.0 <= sx <= self.site_width and 0.0 <= sy <= self.site_height)
         path_blocked = (
             not out_of_bounds
@@ -721,6 +910,8 @@ class CraneSchedulingEnv:
             start=start, finish=finish, actual=actual, maxRadius=max_radius,
             weightT=weight_t, capacityAtActual=capacity_at_actual, capacityMargin=capacity_margin,
             restricted=restricted, outOfBounds=out_of_bounds, pathBlocked=path_blocked,
+            z=getattr(l, 'z', 0.0),
+            boomReachRadius=boom_max_r, requiredBoomLen=required_boom,
             teardownStart=teardown_start, teardownFinish=travel_start,
             travelStart=travel_start, travelFinish=setup_start,
             setupStart=setup_start, setupFinish=lift_start,
@@ -757,6 +948,9 @@ class CraneSchedulingEnv:
             'directMove': out.get('directMove', out['move']),
             'restrictedDetourDistance': out.get('detour', 0.0),
             'movePath': [{'x': float(px), 'y': float(py)} for px, py in out.get('movePath', [])],
+            'z': out.get('z', getattr(l, 'z', 0.0)),
+            'boomReachRadius': out.get('boomReachRadius'),
+            'requiredBoomLen': out.get('requiredBoomLen'),
         }
         self.events.append(event)
         if out.get('restricted'):
@@ -976,7 +1170,10 @@ class CraneSchedulingEnv:
                 'sameRadius': out['same'], 'softConflict': soft, 'hardMask': hard, 'restrictedMask': restricted_here,
                 'restrictedViolation': bool(out.get('restricted')), 'move': out['move'], 'directMove': out.get('directMove', out['move']),
                 'restrictedDetourDistance': out.get('detour', 0.0),
-                'movePath': [{'x': float(px), 'y': float(py)} for px, py in out.get('movePath', [])]
+                'movePath': [{'x': float(px), 'y': float(py)} for px, py in out.get('movePath', [])],
+                'z': out.get('z', getattr(l, 'z', 0.0)),
+                'boomReachRadius': out.get('boomReachRadius'),
+            'requiredBoomLen': out.get('requiredBoomLen'),
             }
             planned.append(event); used.add(li); soft_total += soft
             if out.get('restricted'):

@@ -9,7 +9,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT_DIR"
 
-PORT="${PORT:-8000}"
+PORT="${PORT:-8765}"
 HOST="${HOST:-127.0.0.1}"
 URL="http://${HOST}:${PORT}"
 LOG_FILE="${LOG_FILE:-${ROOT_DIR}/dashboard_server.log}"

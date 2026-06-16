@@ -35,6 +35,31 @@ EXPERT_CAPACITY_CURVE = [
 ]
 
 
+# 2D rated-load chart (boom-length × radius), the mobile-crane standard format and
+# the DEFAULT rated-load model for every scenario tier. One capacity-vs-radius curve
+# per boom length: extending the boom to reach higher (or farther) derates capacity
+# at the same horizontal radius. Reaching radius R at height H needs a boom of slant
+# length sqrt(R²+H²); the env picks the SHORTEST boom that covers it (most capacity)
+# and reads capacity at R from that boom's curve. The longest boom (42m) also sets the
+# absolute reach limit. Radius range extends past the largest scenario crane_radius
+# (24m) so flat (z=0) lifts near the working-radius edge stay liftable.
+# ~50t-class mobile crane. Monotonic: longer boom → less capacity at the same radius.
+# The shortest boom is 13m (a real 50t main-boom minimum) so that placement heights
+# in the 8–18m range actually push a close-in lift onto a longer boom and derate it —
+# with a 22m+ shortest boom, those heights would still fit the strongest boom and the
+# height would never bite. Radius range reaches 27m to cover the largest scenario
+# crane_radius (24m) for flat lifts near the working-radius edge.
+DEFAULT_CAPACITY_CHART = [
+    {"boom_len": 13.0, "curve": [[3, 50], [6, 42], [9, 33], [12, 26]]},
+    {"boom_len": 22.0, "curve": [[3, 46], [6, 38], [9, 30], [12, 24], [15, 18], [18, 13], [21, 10]]},
+    {"boom_len": 32.0, "curve": [[3, 40], [6, 32], [9, 24], [12, 19], [15, 14], [18, 10], [24, 6]]},
+    {"boom_len": 42.0, "curve": [[3, 34], [6, 26], [9, 19], [12, 15], [15, 10], [18, 7],  [27, 4]]},
+]
+
+# Back-compat alias — earlier code referenced EXPERT_CAPACITY_CHART.
+EXPERT_CAPACITY_CHART = DEFAULT_CAPACITY_CHART
+
+
 def _default_config(
     fixed_duration: float = 25.0,
     setup_time: float = 10.0,
@@ -46,6 +71,11 @@ def _default_config(
     crane_capacity_curve: Optional[List[List[float]]] = None,
     lift_weight_min_t: float = 0.0,
     lift_weight_max_t: float = 50.0,
+    # 2.5D height parameters
+    crane_boom_len: float = 0.0,   # default boom length (m); 0 = 2D mode
+    lift_z_min: float = 0.0,       # random lift departure/arrival height range (m)
+    lift_z_max: float = 0.0,
+    crane_capacity_chart: Optional[List[Dict]] = DEFAULT_CAPACITY_CHART,  # 2D rated-load chart (default model); supersedes the 1D curve
 ) -> Dict:
     cfg = {
         "fixed_duration": fixed_duration,
@@ -59,9 +89,14 @@ def _default_config(
         "lift_weight_min_t": lift_weight_min_t,
         "lift_weight_max_t": lift_weight_max_t,
         "default_lift_weight_t": 10.0,
+        "crane_boom_len": crane_boom_len,
+        "lift_z_min": lift_z_min,
+        "lift_z_max": lift_z_max,
     }
     if crane_capacity_curve:
         cfg["crane_capacity_curve"] = crane_capacity_curve
+    if crane_capacity_chart:
+        cfg["crane_capacity_chart"] = crane_capacity_chart
     return cfg
 
 
@@ -338,7 +373,6 @@ SCENARIOS: Dict[str, Dict] = {
         },
         "config": _default_config(
             crane_radius=22.0,
-            crane_capacity_curve=EXPERT_CAPACITY_CURVE,
             lift_weight_max_t=30.0,
         ),
     },
@@ -376,7 +410,6 @@ SCENARIOS: Dict[str, Dict] = {
         },
         "config": _default_config(
             crane_radius=22.0,
-            crane_capacity_curve=EXPERT_CAPACITY_CURVE,
             lift_weight_max_t=30.0,
         ),
     },
@@ -417,7 +450,6 @@ SCENARIOS: Dict[str, Dict] = {
         },
         "config": _default_config(
             crane_radius=20.0,
-            crane_capacity_curve=EXPERT_CAPACITY_CURVE,
             lift_weight_max_t=30.0,
         ),
     },
@@ -460,11 +492,63 @@ SCENARIOS: Dict[str, Dict] = {
         },
         "config": _default_config(
             crane_radius=22.0,
-            crane_capacity_curve=EXPERT_CAPACITY_CURVE,
             lift_weight_max_t=30.0,
         ),
     },
 }
+
+
+def _diversify_standard(scenarios: Dict[str, Dict]) -> None:
+    """Give STANDARD-tier lifts a spread of weights (and matching heights) so each
+    lift's rated radius differs — the authored standard scenarios used a single
+    uniform weight, which made every liftable-radius identical and hid the 2.5D
+    effect. Tutorial (kept simple/uniform) and expert (already varied) are untouched.
+
+    Weight cycle 8/12/16/20 t maps to distinct radii (~21/18/15/12 m at ground).
+    Height is assigned INVERSELY to weight (light loads go high so height also bites,
+    heavy loads stay low so they remain liftable after the crane repositions).
+    Runs BEFORE _apply_tier_default_heights, which then leaves these z values alone.
+    """
+    weight_cycle = [8.0, 12.0, 16.0, 20.0]
+    height_for = {8.0: 16.0, 12.0: 10.0, 16.0: 4.0, 20.0: 0.0}
+    for scen in scenarios.values():
+        if scen.get("tier") != "standard":
+            continue
+        for i, lift in enumerate(scen["layout"]["lifts"]):
+            w = weight_cycle[i % len(weight_cycle)]
+            lift["weight_t"] = w
+            if "z" not in lift:
+                lift["z"] = height_for[w]
+
+
+def _apply_tier_default_heights(scenarios: Dict[str, Dict]) -> None:
+    """Give every fixed-scenario lift a sample placement height (z) so the 2D
+    rated-load chart actually engages across all tiers. Deterministic and editable:
+    set `z` explicitly on a lift in its layout to override.
+
+    Design intent (CLAUDE.md): tutorials stay at ground level so learners don't hit
+    rated-load failures; standard gets modest heights; expert gets meaningful ones,
+    but assigned INVERSELY to weight (heavy loads stay low) so every lift remains
+    liftable once the crane repositions closer.
+    """
+    standard_cycle = [0.0, 4.0, 8.0]
+    for scen in scenarios.values():
+        tier = scen.get("tier")
+        for i, lift in enumerate(scen["layout"]["lifts"]):
+            if "z" in lift:
+                continue  # respect explicit per-lift height
+            if tier == "tutorial":
+                z = 0.0
+            elif tier == "standard":
+                z = standard_cycle[i % len(standard_cycle)]
+            else:  # expert: heavier loads placed lower to keep them feasible
+                w = float(lift.get("weight_t", 10.0))
+                z = 16.0 if w <= 10.0 else (10.0 if w <= 16.0 else 4.0)
+            lift["z"] = z
+
+
+_diversify_standard(SCENARIOS)
+_apply_tier_default_heights(SCENARIOS)
 
 
 # Tier groups for the frontend list view

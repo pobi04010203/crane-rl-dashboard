@@ -10,7 +10,7 @@ kill_old_pids(['/tmp/crane_http.pid', SSH_PID_FILE])
 server = start_http_server(ROOT)
 ssh = subprocess.Popen(
     ['ssh', '-o', 'StrictHostKeyChecking=no', '-o', 'ServerAliveInterval=30',
-     '-R', '80:localhost:8000', 'nokey@localhost.run'],
+     '-R', '80:localhost:8765', 'nokey@localhost.run'],
     cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
     stderr=subprocess.STDOUT, text=True, bufsize=1, start_new_session=True,
 )

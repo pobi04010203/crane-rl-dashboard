@@ -32,7 +32,7 @@ def kill_old_pids(pid_files):
             pass
 
 
-def start_http_server(root: Path, port: int = 8000, ready_timeout: float = 5.0):
+def start_http_server(root: Path, port: int = 8765, ready_timeout: float = 5.0):
     """Launch app.py and wait until it actually accepts connections.
 
     Raises RuntimeError if the child exits early or the port never becomes reachable.

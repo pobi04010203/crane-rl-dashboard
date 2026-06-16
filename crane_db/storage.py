@@ -1877,6 +1877,10 @@ def _validate_user_scenario_layout(layout: Any, config: Dict) -> Dict:
             out["setup_x"] = _coerce_float(c["setup_x"], field=f"crane[{i}].setup_x", lo=0, hi=site_w)
         if "setup_y" in c and c["setup_y"] is not None:
             out["setup_y"] = _coerce_float(c["setup_y"], field=f"crane[{i}].setup_y", lo=0, hi=site_h)
+        # 2.5D: boom length (m); 0 = 2D mode
+        boom_raw = c.get("boom_len") if c.get("boom_len") is not None else c.get("boomLen")
+        if boom_raw is not None:
+            out["boom_len"] = _coerce_float(boom_raw, field=f"crane[{i}].boom_len", lo=0, hi=500)
         cranes_out.append(out)
     lifts_out: List[Dict] = []
     lift_ids = set()
@@ -1892,6 +1896,11 @@ def _validate_user_scenario_layout(layout: Any, config: Dict) -> Dict:
             raise ValueError(f"lift id must be unique (duplicate: {lift_id})")
         lift_ids.add(lift_id)
         out = {"id": lift_id, "x": lx, "y": ly, "weight": weight}
+        # 2.5D placement height (optional; default 0 = ground level). Accepts `z`/
+        # `height`, and `z_to`/`zTo` for back-compat with older from→to data.
+        z_raw = next((l.get(k) for k in ("z", "height", "z_to", "zTo") if l.get(k) is not None), None)
+        if z_raw is not None:
+            out["z"] = _coerce_float(z_raw, field=f"lift[{i}].z", lo=0, hi=200)
         lifts_out.append(out)
     zones_out: List[Dict] = []
     for i, z in enumerate(zones_in):
@@ -1937,6 +1946,13 @@ def _validate_user_scenario_config(config_in: Any) -> Dict:
                                            field="config.lift_weight_max_t", lo=0, hi=200),
         "default_lift_weight_t": _coerce_float(value_or_default("default_lift_weight_t", 10.0),
                                                field="config.default_lift_weight_t", lo=0, hi=200),
+        # 2.5D height parameters
+        "crane_boom_len": _coerce_float(value_or_default("crane_boom_len", 0.0),
+                                        field="config.crane_boom_len", lo=0, hi=500),
+        "lift_z_min": _coerce_float(value_or_default("lift_z_min", 0.0),
+                                    field="config.lift_z_min", lo=0, hi=300),
+        "lift_z_max": _coerce_float(value_or_default("lift_z_max", 0.0),
+                                    field="config.lift_z_max", lo=0, hi=300),
     }
     curve = config_in.get("crane_capacity_curve")
     if isinstance(curve, list) and curve:
@@ -1948,6 +1964,27 @@ def _validate_user_scenario_config(config_in: Any) -> Dict:
             c = _coerce_float(pt[1], field=f"crane_capacity_curve[{i}].capacity", lo=0, hi=200)
             out_curve.append([r, c])
         cfg["crane_capacity_curve"] = out_curve
+    # 2D rated-load chart (boom-length × radius): list of {boom_len, curve}.
+    chart = config_in.get("crane_capacity_chart")
+    if isinstance(chart, list) and chart:
+        out_chart: List[Dict] = []
+        for i, entry in enumerate(chart):
+            if not isinstance(entry, dict):
+                raise ValueError(f"crane_capacity_chart[{i}] must be an object {{boom_len, curve}}")
+            bl = _coerce_float(entry.get("boom_len", entry.get("boomLen")),
+                               field=f"crane_capacity_chart[{i}].boom_len", lo=1, hi=500)
+            curve_in = entry.get("curve") or entry.get("points")
+            if not isinstance(curve_in, list) or not curve_in:
+                raise ValueError(f"crane_capacity_chart[{i}].curve must be a non-empty array")
+            out_pts: List[List[float]] = []
+            for j, pt in enumerate(curve_in):
+                if not isinstance(pt, (list, tuple)) or len(pt) != 2:
+                    raise ValueError(f"crane_capacity_chart[{i}].curve[{j}] must be [radius, capacity]")
+                r = _coerce_float(pt[0], field=f"crane_capacity_chart[{i}].curve[{j}].radius", lo=0, hi=100)
+                c = _coerce_float(pt[1], field=f"crane_capacity_chart[{i}].curve[{j}].capacity", lo=0, hi=200)
+                out_pts.append([r, c])
+            out_chart.append({"boom_len": bl, "curve": out_pts})
+        cfg["crane_capacity_chart"] = out_chart
     return cfg
 
 

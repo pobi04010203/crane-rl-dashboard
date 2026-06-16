@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import functools
+import math
 import os
 import re
 import threading
@@ -133,8 +134,8 @@ class PlaySession:
         saved = self.user_steps
         self.user_steps = []
         for step_decisions in saved:
-            # submit_step will validate, mutate env, and append to user_steps.
-            self.submit_step(step_decisions)
+            # submit_step / submit_sweep_step validate, mutate env, and append.
+            self._apply_saved_step(step_decisions)
         # Replay reconstructs state; it is not a new user action. Do not expose
         # the last replayed step as fresh animation data in the undo response.
         self._last_step_events = []
@@ -335,8 +336,18 @@ class PlaySession:
                         else round(float(out_outcome["capacityMargin"]), 2)
                     ),
                     "restricted": bool(out_outcome.get("restricted")),
-                    # Frontend uses these to render the draggable setup handle.
-                    "max_radius": round(float(out_outcome.get("maxRadius") or env.crane_radius), 2),
+                    # Frontend uses these to render the draggable setup handle and
+                    # CLAMPS the drag exactly to this radius; the backend then re-validates
+                    # against the true (unrounded) maxRadius AND the stepped rated-load
+                    # capacity. Two boundary hazards, both surfaced by 2.5D:
+                    #   1) rounding UP would advertise more reach than allowed,
+                    #   2) the true maxRadius can sit exactly on a capacity STEP edge
+                    #      (e.g. 18.0m), where float jitter at the edge drops capacity a
+                    #      whole tier (13t→10t) and the step is rejected.
+                    # Fix: pull in a 5 cm safety margin, THEN floor to 2 decimals. 5 cm is
+                    # imperceptible and far above any float error, and keeps the drag edge
+                    # strictly inside both the radius and the capacity step.
+                    "max_radius": math.floor(max(0.0, float(out_outcome.get("maxRadius") or env.crane_radius) - 0.05) * 100) / 100,
                     "auto_setup_x": round(float(out_outcome.get("sx", 0.0)), 2),
                     "auto_setup_y": round(float(out_outcome.get("sy", 0.0)), 2),
                     # Phase 2 — timing + actual radius so the client can preview
@@ -503,6 +514,140 @@ class PlaySession:
         # Persist the normalized decisions so undo / replay reproduces the
         # exact trajectory (including custom setup positions).
         self.user_steps.append(normalized)
+        state = self.state()
+        persist_session(self)
+        return state
+
+    # ------------------------------------------------------------------
+    # Sweep mode (drag-to-park): one button press = every crane works ALL
+    # reachable not-done lifts from its parked setup, nearest-first. Lifts in
+    # two cranes' range go to the nearer crane. Coexists with submit_step
+    # (lift-pick mode) — both record into user_steps and replay identically.
+
+    def _apply_saved_step(self, step):
+        """Replay one saved step through the mode it was recorded in."""
+        if isinstance(step, dict) and step.get('__mode__') == 'sweep':
+            self.submit_sweep_step(step.get('setups') or {})
+        else:
+            self.submit_step(step)
+
+    def _hard_conflict_finish(self, out):
+        """Latest liftFinish among already-applied events that HARD-interfere with
+        `out` (time overlap + setup-center distance < sum of actual lift radii).
+        Used by the sweep to delay a crane past conflicting work. None = no conflict."""
+        env = self.env
+        os_ = out.get('liftStart', out['start'])
+        of_ = out.get('liftFinish', out['finish'])
+        latest = None
+        for e in env.events:
+            es = e.get('liftStart', e.get('start', 0.0))
+            ef = e.get('liftFinish', e.get('finish', 0.0))
+            if not (os_ < ef and es < of_):   # no time overlap
+                continue
+            cx, cy = e.get('radiusCenterX'), e.get('radiusCenterY')
+            if cx is None or cy is None:
+                continue
+            cd = math.hypot(out['sx'] - cx, out['sy'] - cy)
+            if cd < out['actual'] + float(e.get('actualLiftRadius', 0.0)) - 1e-9:
+                latest = ef if latest is None else max(latest, ef)
+        return latest
+
+    def _execute_sweep(self, setups: Dict) -> Dict:
+        """Assign every reachable not-done lift to the nearest feasible crane (by
+        distance from that crane's parked setup, using the 2.5D max_radius +
+        rated capacity), then each crane works its lifts nearest-first from the
+        fixed setup (so consecutive lifts at the same spot pay no extra travel/
+        setup — env's same-radius path). Mutates env; returns the resolved
+        per-crane setups actually used, for persistence/replay.
+
+        Skips any lift that would be restricted (e.g. the drag-to-setup path
+        crosses a zone) or hard-interfere — those stay not-done for a later step,
+        mirroring the RL env's rule of never executing a hard-overlap lift.
+        """
+        env = self.env
+        targets = {}
+        resolved: Dict[str, Dict] = {}
+        for ci, c in enumerate(env.cranes):
+            s = (setups or {}).get(c.id) or {}
+            try:
+                sx = float(s.get('setup_x', c.setup_x))
+                sy = float(s.get('setup_y', c.setup_y))
+            except (TypeError, ValueError):
+                sx, sy = c.setup_x, c.setup_y
+            targets[ci] = (sx, sy)
+            resolved[c.id] = {'setup_x': sx, 'setup_y': sy}
+        # nearest feasible crane per lift
+        assign = {ci: [] for ci in range(env.nC)}
+        for li, l in enumerate(env.lifts):
+            if l.done:
+                continue
+            w = float(getattr(l, 'weight_t', 0.0))
+            best_ci = None
+            best_d = float('inf')
+            for ci, (sx, sy) in targets.items():
+                c = env.cranes[ci]
+                d = math.hypot(sx - l.x, sy - l.y)
+                mr = env._lift_max_radius(c, l)
+                if mr < -1e-9 or d > mr + 1e-6:
+                    continue
+                cap = env._capacity_at(d, env._delta_z(c, l))
+                if cap is None or cap + 1e-9 < w:
+                    continue
+                if d < best_d:
+                    best_d = d
+                    best_ci = ci
+            if best_ci is not None:
+                assign[best_ci].append((best_d, li))
+        # execute per crane, nearest-first
+        for ci in range(env.nC):
+            ordered = [li for _, li in sorted(assign[ci], key=lambda t: t[0])]
+            if not ordered:
+                if env.done_count() < env.nL:
+                    env.record_idle_step(ci)
+                continue
+            sx, sy = targets[ci]
+            for li in ordered:
+                out = env.outcome_for_setup(ci, li, sx, sy)
+                if out.get('restricted'):
+                    continue
+                # Resolve hard interference by DELAYING this crane past the conflicting
+                # events (two cranes with overlapping swing radii take turns) instead of
+                # silently dropping the lift. Bounded retry; each pass clears one overlap.
+                tries = 0
+                while tries < 16:
+                    hard, soft = env.risk_counts(out)
+                    if hard <= 0:
+                        break
+                    cf = self._hard_conflict_finish(out)
+                    if cf is None or cf <= env.cranes[ci].available + 1e-9:
+                        break  # can't resolve by waiting → leave for a later step
+                    env.cranes[ci].available = cf
+                    out = env.outcome_for_setup(ci, li, sx, sy)
+                    tries += 1
+                hard, soft = env.risk_counts(out)
+                if hard > 0:
+                    continue
+                env.apply_planned_event(ci, li, out, soft=int(soft), hard=0)
+        if env.done_count() >= env.nL:
+            env._apply_final_teardowns(rewards=None)
+        env.step_count += 1
+        return resolved
+
+    def submit_sweep_step(self, setups: Dict) -> Dict:
+        """One sweep step. `setups[crane_id] = {'setup_x':.., 'setup_y':..}`
+        (missing cranes default to their current position). Validates nothing to
+        reject — it simply works what's reachable — but raises if NO crane can
+        reach any lift so the player gets feedback to move closer."""
+        if self.env.is_done():
+            raise ValueError("session already finished")
+        prev_event_count = len(self.env.events)
+        resolved = self._execute_sweep(setups or {})
+        if len(self.env.events) == prev_event_count:
+            raise ValueError("반경 안에 처리할 양중이 없습니다 — 크레인을 양중물 가까이 옮기세요")
+        self._last_step_events = [
+            self._summarize_event(e) for e in self.env.events[prev_event_count:]
+        ]
+        self.user_steps.append({'__mode__': 'sweep', 'setups': resolved})
         state = self.state()
         persist_session(self)
         return state
@@ -695,7 +840,7 @@ class PlaySession:
         saved_steps = list(doc.get("user_steps") or [])
         sess.user_steps = []
         for step in saved_steps:
-            sess.submit_step(step)
+            sess._apply_saved_step(step)
         # Replay populated _last_step_events from the final replayed step.
         # Prefer the persisted animation buffer when present so the client's
         # next animation matches the one it would have shown pre-restart.

@@ -14,6 +14,7 @@ server.log
 # Human-play data and IRL artifacts (runtime outputs, regenerated locally)
 human_plays/
 human_preferences/
+human_sessions/
 irl_priors/
 python_mappo/irl_priors/
 # Local auth fallback store — contains password hashes, never commit

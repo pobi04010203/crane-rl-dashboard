@@ -10,7 +10,7 @@ REM   2) wait until the server is ready
 REM   3) open the dashboard in your default browser
 REM ============================================================
 
-set "PORT=8000"
+set "PORT=8765"
 REM Use 127.0.0.1 (IPv4 loopback) instead of "localhost" because this machine's
 REM hosts file has the localhost entries commented out, so Windows falls back to
 REM DNS for "localhost" and each request takes ~5s — long enough to break the
@@ -132,11 +132,9 @@ echo.
 echo [OK] Server and dashboard are ready.
 echo [OK] Browser URL: %URL%
 echo.
-echo To stop the server:
-echo   1. Go to the "Crane RL Dashboard Server" window
-echo   2. Press Ctrl+C, or close that window
-echo.
-pause
+echo To stop the server: go to the "Crane RL Dashboard Server" window and press Ctrl+C (or close it).
+echo This launcher window will close by itself — keep the SERVER window open.
+timeout /t 3 /nobreak >nul
 goto :eof
 
 REM ============================================================

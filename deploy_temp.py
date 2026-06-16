@@ -9,7 +9,7 @@ require_public_tunnel_opt_in()
 kill_old_pids(['/tmp/crane_http.pid', LT_PID_FILE])
 server = start_http_server(ROOT)
 lt = subprocess.Popen(
-    ['npx', '--yes', 'localtunnel', '--port', '8000'],
+    ['npx', '--yes', 'localtunnel', '--port', '8765'],
     cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
     text=True, bufsize=1, start_new_session=True,
 )

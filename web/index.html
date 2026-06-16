@@ -1275,12 +1275,12 @@
       </div>
     </details>
     <details class="section">
-      <summary>검증 seed <span class="hint">Seen / Validation / Unseen 시드 범위</span></summary>
+      <summary>검증 seed <span class="hint">Seen / Held-out / Unseen 시드 범위</span></summary>
       <div class="grid">
         <label>Seen start<input id="trSeenStart" type="number" value="101"></label>
         <label>Seen count<input id="trSeenCount" type="number" value="10"></label>
-        <label>Validation start<input id="trValStart" type="number" value="201"></label>
-        <label>Validation count<input id="trValCount" type="number" value="20"></label>
+        <label>Held-out start<input id="trValStart" type="number" value="201"></label>
+        <label>Held-out count<input id="trValCount" type="number" value="20"></label>
         <label>Unseen start<input id="trUnseenStart" type="number" value="301"></label>
         <label>Unseen count<input id="trUnseenCount" type="number" value="30"></label>
       </div>
@@ -1332,7 +1332,7 @@
         </div>
       </div>
       <div id="trRestrictedRandomPanel" style="display:none">
-        <p class="note" style="margin:0 0 8px 0">에피소드 시드를 그대로 LCG에 흘려 사각형을 결정적으로 샘플링합니다 — 같은 시드는 같은 레이아웃을 다시 생성하므로 seen/validation/unseen 평가가 재현 가능합니다. 위치는 site 안에서 균일 분포.</p>
+        <p class="note" style="margin:0 0 8px 0">에피소드 시드를 그대로 LCG에 흘려 사각형을 결정적으로 샘플링합니다 — 같은 시드는 같은 레이아웃을 다시 생성하므로 seen/held-out/unseen 평가가 재현 가능합니다. 위치는 site 안에서 균일 분포.</p>
         <div class="grid">
           <label>갯수 min<input id="trRRCountMin" type="number" value="1" min="0"></label>
           <label>갯수 max<input id="trRRCountMax" type="number" value="3" min="0"></label>
@@ -1542,7 +1542,7 @@
     <div class="row" style="margin-top:8px;align-items:center;gap:12px;flex-wrap:wrap">
       <label>필터<input id="modelFilter" type="text" placeholder="경로/이름/별칭/메모 검색" oninput="resetModelMgrPage();renderModelManager()" style="min-width:280px"></label>
       <label>종류<select id="modelKindFilter" onchange="resetModelMgrPage();renderModelManager()"><option value="">전체</option><option value="single">단일</option><option value="curriculum">커리큘럼</option><option value="auto_reward">자동 탐색</option><option value="unknown">메타 없음</option></select></label>
-      <label>정렬<select id="modelSort" onchange="resetModelMgrPage();renderModelManager()"><option value="mtime">최신순</option><option value="validation">Validation makespan ↑</option><option value="best">Best makespan ↑</option><option value="size">파일 크기 ↓</option><option value="path">경로</option></select></label>
+      <label>정렬<select id="modelSort" onchange="resetModelMgrPage();renderModelManager()"><option value="mtime">최신순</option><option value="validation">Held-out makespan ↑</option><option value="best">Best makespan ↑</option><option value="size">파일 크기 ↓</option><option value="path">경로</option></select></label>
       <button class="secondary" onclick="refreshModelManager()">새로고침</button>
       <span id="modelMgrStatus" class="note" style="margin-left:auto"></span>
     </div>
@@ -1555,7 +1555,7 @@
             <th style="width:170px">종류 · 타입</th>
             <th style="width:160px">규격</th>
             <th style="width:80px;text-align:right">Best</th>
-            <th style="width:90px;text-align:right">Validation</th>
+            <th style="width:90px;text-align:right">Held-out</th>
             <th style="width:80px;text-align:right">Unseen</th>
             <th style="width:62px"></th>
           </tr>
@@ -1871,12 +1871,12 @@
         <div class="canvas-wrap site">
           <canvas id="gameCanvas" class="site-canvas" width="900" height="900"></canvas>
           <div class="site-toolbar">
-              <span class="site-hint">파란 사각형 = 크레인 · 주황 원 = 미완료 양중 · 회색 원 = 완료 양중 · 붉은 영역 = 제한구역.<br><b style="color:#fbbf24">조작:</b> 양중 클릭 → 가용 크레인 자동 할당 · 크레인을 양중까지 드래그 → 직접 할당 · 우클릭 = 해제/idle 토글 · ◆ 드래그 = setup 위치 조정. (모바일은 손가락 탭/드래그 동일)<br><span class="game-hard-rule"><b>Hard 표시:</b> 반투명 원 = 실제 양중반경 · 빨간 원/연결선 = hard interference. 기준은 양중 시간 겹침 + 셋업 중심거리 &lt; 두 실제 양중반경의 합입니다.</span><span style="color:var(--muted)">휠 = 줌, 중간버튼/Shift+드래그 = 이동, 더블클릭 = 보기 초기화.</span></span>
+              <span class="site-hint">크레인(사각형)을 양중(주황 원) 근처로 드래그 → <b style="color:#fbbf24">[작업 실행]</b>(Space). 양중 색 = 담당 크레인 · 회색 = 완료 · 빨강 = 못 닿음/간섭. <span style="color:var(--muted)">휠 줌 · Shift+드래그 이동</span></span>
             <button class="site-reset" type="button" onclick="resetSiteView('gameCanvas')">보기 초기화</button>
             <button class="site-reset" type="button" onclick="showHelpModal()" title="키보드 / 마우스 / 터치 단축키 (?)">? 도움말</button>
           </div>
         </div>
-        <div id="gameCranePanel" class="game-section">
+        <div id="gameCranePanel" class="game-section" style="display:none">
           <p class="note" style="margin:0 0 6px">각 크레인에 이번 step에서 할당할 양중을 하나씩 선택하세요. 카드 클릭 외에도 <b style="color:#bfdbfe">캔버스에서 양중을 클릭</b>하면 가장 이동량 적은 가용 크레인에 자동 할당되고, <b style="color:#bfdbfe">크레인을 양중까지 드래그</b>하면 직접 지정할 수 있습니다. "이번 step idle"은 그 크레인은 한 step 대기. 같은 양중을 두 크레인에 배정할 수 없습니다.</p>
           <div id="gameCraneCards"></div>
         </div>
@@ -1886,7 +1886,9 @@
           <p class="note" style="margin:6px 0 0">양중의 무게가 곡선 아래에 있어야 그 반경에서 작업 가능합니다. 무거운 양중일수록 가까이 접근해야 합니다.</p>
         </details>
         <div class="game-actions">
-          <button class="good" id="gameStepBtn" onclick="gameStep()" title="단축키: Space">다음 step 진행 <kbd style="margin-left:6px;opacity:.8">Space</kbd></button>
+          <button class="good" id="gameSweepBtn" onclick="gameSweep()" title="단축키: Space">작업 실행 <kbd style="margin-left:6px;opacity:.8">Space</kbd></button>
+          <span id="gameSweepHint" class="note" style="font-size:12px;color:#94a3b8;align-self:center;margin:0">크레인 드래그 → [작업 실행]</span>
+          <button class="good" id="gameStepBtn" onclick="gameStep()" style="display:none">다음 step 진행</button>
           <span id="gameStepHint" class="note" style="font-size:12px;color:#f59e0b;align-self:center;margin:0"></span>
           <button class="secondary" onclick="gameUndo()" title="단축키: Z 또는 Ctrl+Z">Undo (마지막 step 취소) <kbd style="margin-left:6px;opacity:.8">Z</kbd></button>
           <button class="secondary" onclick="gameRestart()">처음부터 다시</button>
@@ -2215,7 +2217,7 @@
     <div class="grid">
       <label>기본 결과 JSON 경로<input id="resultPath" value="python_mappo/baselines/restricted_detour_mappo_150ep_valaware_baseline/dashboard_baseline_result.json"></label>
       <label>Level<select id="levelSelect"></select></label>
-      <label>Split<select id="splitSelect"><option value="unseen">Unseen/Test</option><option value="validation">Validation</option><option value="seen">Seen</option><option value="representative">Representative</option></select></label>
+      <label>Split<select id="splitSelect"><option value="unseen">Unseen/Test</option><option value="validation">Held-out</option><option value="seen">Seen</option><option value="representative">Representative</option></select></label>
       <label>Policy<select id="policySelect"><option value="mappo">PyTorch MAPPO</option><option value="nearest">Nearest-lift-first</option><option value="radiusPriority">Same-radius-priority</option><option value="random">Random</option></select></label>
     </div>
     <div class="grid" style="margin-top:12px">
@@ -5240,42 +5242,71 @@ function _topPercentile(score, histogram, n_plays){
 }
 
 // ---- Confetti shower (full-clear reward) ---------------------------------
-function _launchConfetti({count=110, duration=2400}={}){
+function _launchConfetti(opts={}){
+  const reduced = !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
+  const cfg = Object.assign({duration: 3000, cannons: true, bursts: 3}, opts);
+  if(reduced){ cfg.duration = 1200; cfg.cannons = true; cfg.bursts = 1; }
   const cv = document.createElement('canvas');
-  cv.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:1500';
-  cv.width = window.innerWidth; cv.height = window.innerHeight;
+  // Override the global `canvas{...}` rules (dark bg !important, height:460px, border,
+  // radius) so this overlay is a transparent, full-viewport, borderless layer —
+  // otherwise the confetti drew inside a half-height dark rounded box.
+  cv.style.cssText = 'position:fixed;inset:0;width:100vw!important;height:100vh!important;'
+    + 'pointer-events:none;z-index:1500;background:transparent!important;border:0!important;'
+    + 'border-radius:0!important;margin:0!important;display:block';
+  const W = cv.width = window.innerWidth, H = cv.height = window.innerHeight;
   document.body.appendChild(cv);
   const ctx = cv.getContext('2d');
-  const colors = ['#fbbf24','#22c55e','#38bdf8','#a78bfa','#f87171','#34d399','#fb7185'];
+  const colors = ['#fbbf24','#fde047','#22c55e','#38bdf8','#a78bfa','#f87171','#fb7185','#34d399','#f59e0b'];
+  const pick = () => colors[(Math.random()*colors.length)|0];
   const parts = [];
-  for(let i = 0; i < count; i++){
-    parts.push({
-      x: cv.width/2 + (Math.random()-0.5)*180,
-      y: cv.height*0.32,
-      vx: (Math.random()-0.5)*9,
-      vy: -Math.random()*11 - 4,
-      g: 0.28,
-      w: 5 + Math.random()*5,
-      h: 3 + Math.random()*4,
-      color: colors[Math.floor(Math.random()*colors.length)],
-      rot: Math.random()*Math.PI*2,
-      vr: (Math.random()-0.5)*0.35,
-    });
-  }
-  const start = performance.now();
-  function tick(now){
-    const t = now - start;
-    ctx.clearRect(0, 0, cv.width, cv.height);
-    for(const p of parts){
-      p.x += p.vx; p.y += p.vy; p.vy += p.g; p.rot += p.vr;
-      ctx.save();
-      ctx.translate(p.x, p.y); ctx.rotate(p.rot);
-      ctx.globalAlpha = Math.max(0, 1 - t/duration);
-      ctx.fillStyle = p.color;
-      ctx.fillRect(-p.w/2, -p.h/2, p.w, p.h);
-      ctx.restore();
+  // Party cannons: ribbons fired up+inward from the two bottom corners.
+  function cannon(x0, dir){
+    const n = reduced ? 26 : 70;
+    for(let i=0;i<n;i++){
+      const ang = -Math.PI/2 + dir*(0.12 + Math.random()*0.5);
+      const sp = 10 + Math.random()*10;
+      parts.push({type:'c', x:x0, y:H+8, vx:Math.cos(ang)*sp, vy:Math.sin(ang)*sp,
+        g:0.24, drag:0.992, w:5+Math.random()*6, h:3+Math.random()*5, color:pick(),
+        rot:Math.random()*6.28, vr:(Math.random()-0.5)*0.4, sway:Math.random()*6.28,
+        born:0, life:cfg.duration*0.85});
     }
-    if(t < duration) requestAnimationFrame(tick);
+  }
+  if(cfg.cannons){ cannon(W*0.05, +1); cannon(W*0.95, -1); }
+  // Firework bursts: staggered radial spark explosions with a glow + twinkle.
+  for(let b=0;b<cfg.bursts;b++){
+    const bx = W*(0.22+Math.random()*0.56), by = H*(0.16+Math.random()*0.26);
+    const fire = 180 + b*430 + Math.random()*160;
+    const m = 44 + (Math.random()*22|0), c1 = pick(), c2 = pick();
+    for(let i=0;i<m;i++){
+      const a = (i/m)*6.28 + Math.random()*0.12, sp = 2.4 + Math.random()*4.6;
+      parts.push({type:'s', x:bx, y:by, vx:Math.cos(a)*sp, vy:Math.sin(a)*sp, g:0.05, drag:0.955,
+        r:1.6+Math.random()*2.2, color: Math.random()<0.5?c1:c2, born:fire, life:850+Math.random()*550, twk:Math.random()*6.28});
+    }
+  }
+  const t0 = performance.now();
+  function tick(now){
+    const t = now - t0;
+    ctx.clearRect(0,0,W,H);
+    let alive = false;
+    for(const p of parts){
+      const lt = t - p.born;
+      if(lt < 0){ alive = true; continue; }
+      if(lt > p.life) continue;
+      alive = true;
+      p.vx *= p.drag; p.vy = p.vy*p.drag + p.g; p.x += p.vx; p.y += p.vy;
+      const a = Math.max(0, 1 - lt/p.life);
+      if(p.type === 'c'){
+        p.rot += p.vr; p.sway += 0.16;
+        ctx.save(); ctx.globalAlpha = a; ctx.translate(p.x + Math.sin(p.sway)*6, p.y); ctx.rotate(p.rot);
+        ctx.fillStyle = p.color; ctx.fillRect(-p.w/2, -p.h/2, p.w, p.h); ctx.restore();
+      } else {
+        const tw = 0.55 + 0.45*Math.sin(p.twk + lt*0.05);
+        ctx.save(); ctx.globalAlpha = a*tw; ctx.fillStyle = p.color;
+        ctx.shadowColor = p.color; ctx.shadowBlur = 8;
+        ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, 6.28); ctx.fill(); ctx.restore();
+      }
+    }
+    if(alive && t < cfg.duration + 1000) requestAnimationFrame(tick);
     else cv.remove();
   }
   requestAnimationFrame(tick);
@@ -5319,6 +5350,11 @@ let gameHoveredCraneBase = null;  // crane_id when cursor is over a crane base s
 let gameDragFromCrane = null;     // crane_id while drag-from-crane gesture is active
 let gameDragCursorXY = null;      // {x,y} world coords for rubber-band endpoint
 let gamePointerStartPX = null;    // {px,py} canvas pixel coords where the gesture began (click vs drag)
+// Sweep mode (drag-to-park): coexists with the default 'pick' mode. Each crane
+// is dragged to a parked setup; one button works ALL reachable lifts nearest-first.
+let gameMode = 'sweep';           // sweep is the only player mode now (pick code kept dormant for replay/data compat)
+let gameSweepSetups = {};         // crane_id -> {x,y} parked target for the next sweep
+let gameSweepDragCrane = null;    // crane_id whose parked marker is being dragged
 // Phase 5 — between-step animation state. While `_gameAnimEvents` is set, the
 // canvas renders cranes at interpolated positions along their movePath instead
 // of jumping to the new setup. rAF id lives in `_gameAnimRAF` so we can cancel
@@ -5427,6 +5463,7 @@ async function gameStart(scenarioId, shareCode=''){
     gameState = data.state;
     gameShareCode = shareCode || '';
     gameSelections = {};
+    if(gameMode==='sweep') _initSweepSetups();
     gameSiteW = +data.state.site_width || 100;
     gameSiteH = +data.state.site_height || 100;
     // Sync global W/H so installSiteCanvasNav's wheel/pan math (which uses globals)
@@ -5438,7 +5475,7 @@ async function gameStart(scenarioId, shareCode=''){
     $('gameScenarioHint').textContent = `${scenarioId} · 난이도 ${scenTier} · 트랙=${tier==='expert'?'전문가':'일반인'} · 닉=${nickname}`;
     $('gameSessionRoot').style.display = '';
     $('gameResultRoot').style.display = 'none';
-    $('gameStatus').textContent = '세션 시작. 양중을 클릭하면 가용 크레인에 자동 할당되고, 크레인을 양중까지 드래그하면 직접 지정할 수 있습니다. 우클릭으로 해제/idle 토글, ◆ 드래그로 setup 위치 미세 조정. "다음 step 진행"으로 step을 마무리하세요.';
+    $('gameStatus').textContent = '세션 시작 · 크레인을 양중 근처로 드래그 → [작업 실행](Space)';
     _installGameDragHandlers();
     renderGame();
     $('gameSessionRoot').scrollIntoView({behavior:'smooth'});
@@ -5502,6 +5539,62 @@ async function gameStep(){
   }
 }
 
+// ── Sweep mode ─────────────────────────────────────────────────────────────
+function _initSweepSetups(){
+  gameSweepSetups = {};
+  (gameState?.cranes||[]).forEach(c => { gameSweepSetups[c.id] = {x: c.setup_x, y: c.setup_y}; });
+}
+function setGameMode(mode){
+  gameMode = (mode === 'sweep') ? 'sweep' : 'pick';
+  if(gameMode === 'sweep'){ _initSweepSetups(); gameSelections = {}; }
+  gameSweepDragCrane = null;
+  gameHoveredCrane = gameHoveredCraneBase = gameHoveredLift = null;
+  const mb = $('gameModeBtn'); if(mb) mb.textContent = gameMode==='sweep' ? '모드: 드래그 스윕 ⇄' : '모드: 양중 클릭 ⇄';
+  const sb = $('gameStepBtn'); if(sb) sb.style.display = gameMode==='sweep' ? 'none' : '';
+  const wb = $('gameSweepBtn'); if(wb) wb.style.display = gameMode==='sweep' ? '' : 'none';
+  const cp = $('gameCranePanel'); if(cp) cp.style.display = gameMode==='sweep' ? 'none' : '';
+  const sh = $('gameSweepHint'); if(sh) sh.style.display = gameMode==='sweep' ? '' : 'none';
+  $('gameStatus').textContent = gameMode==='sweep'
+    ? '드래그 스윕: 크레인을 양중물 근처로 끌어다 놓고 [작업 실행]. 각 크레인이 반경 안 양중을 가까운 것부터 전부 처리합니다.'
+    : '양중 클릭 모드: 크레인별로 양중을 하나씩 지정 후 step 진행.';
+  if(typeof renderGame==='function') renderGame();
+  drawGameCanvas();
+}
+function toggleGameMode(){ setGameMode(gameMode==='pick' ? 'sweep' : 'pick'); }
+function _findSweepMarkerAtPoint(wx, wy){
+  const t=_gameCanvasTransform(); if(!t) return null;
+  let best=null, bd=Infinity;
+  Object.keys(gameSweepSetups).forEach(id => {
+    const p=gameSweepSetups[id]; const d=Math.hypot(wx-p.x, wy-p.y);
+    if(d<bd){ bd=d; best=id; }
+  });
+  return (best && bd <= 16/t.s) ? best : null;   // 16px-ish marker hit radius
+}
+async function gameSweep(){
+  if(!gameState) return;
+  const setups = {};
+  Object.keys(gameSweepSetups).forEach(id => {
+    const p = gameSweepSetups[id];
+    setups[id] = {setup_x: +(+p.x).toFixed(2), setup_y: +(+p.y).toFixed(2)};
+  });
+  try{
+    const r = await fetch('/api/game/session/sweep-step',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({session_id: gameState.session_id, setups})});
+    const data = await r.json();
+    if(!data.ok) throw new Error(data.message||'sweep failed');
+    gameState = data.state;
+    _initSweepSetups();
+    $('gameStatus').textContent = gameState.is_done ? '모든 양중 완료! 제출 버튼을 눌러 저장하세요.' : `step ${gameState.step} 완료 — 다시 크레인을 옮기고 [작업 실행]`;
+    renderGame();
+    const events = gameState.last_step_events || [];
+    if(events.length){
+      _startStepAnimation(events);
+      if(!gameState.is_done) $('gameStatus').textContent = `step ${gameState.step} 재생 중... (Space/Esc/캔버스 클릭 = 건너뛰기)`;
+    }
+  }catch(e){
+    $('gameStatus').textContent = '스윕 실패: ' + e.message;
+  }
+}
+
 async function gameUndo(){
   if(!gameState) return;
   // If the previous step's animation is still playing, stop it before sending
@@ -5513,6 +5606,7 @@ async function gameUndo(){
     if(!data.ok) throw new Error(data.message||'undo failed');
     gameState = data.state;
     gameSelections = {};
+    if(gameMode==='sweep') _initSweepSetups();
     $('gameStatus').textContent = `Undo. 현재 step=${gameState.step}, 누적 undo=${gameState.undo_count}`;
     renderGame();
   }catch(e){
@@ -5530,6 +5624,7 @@ async function gameRestart(){
     if(!data.ok) throw new Error(data.message||'restart failed');
     gameState = data.state;
     gameSelections = {};
+    if(gameMode==='sweep') _initSweepSetups();
     $('gameStatus').textContent = '처음으로 되돌아갔습니다.';
     renderGame();
   }catch(e){
@@ -6668,6 +6763,20 @@ function _installGameDragHandlers(){
     const t = _gameCanvasTransform(); if(!t) return;
     const pxpy = _gameCanvasEventXY(ev); if(!pxpy) return;
     const world = t.pxToWorld(pxpy.px, pxpy.py);
+    // Sweep mode: dragging a crane (its parked marker or base) moves its parked
+    // target. No per-lift ◆ handles / lift taps in this mode.
+    if(gameMode === 'sweep'){
+      const hit = _findSweepMarkerAtPoint(world.x, world.y) || _findCraneBaseAtPoint(world.x, world.y);
+      if(hit){
+        ev.preventDefault(); ev.stopImmediatePropagation();
+        gameSweepDragCrane = hit;
+        if(!gameSweepSetups[hit]){ const c=(gameState.cranes||[]).find(x=>x.id===hit); if(c) gameSweepSetups[hit]={x:c.setup_x,y:c.setup_y}; }
+        cv.style.cursor='grabbing';
+        try{ cv.setPointerCapture(ev.pointerId); }catch(e){}
+        drawGameCanvas();
+      }
+      return;
+    }
     // Hit priority: selected ◆ handle > crane base > lift. Handles sit on top
     // of crane squares in the render order so they should also win hit tests.
     const hitHandle = _findCraneAtPoint(world.x, world.y);
@@ -6708,6 +6817,16 @@ function _installGameDragHandlers(){
     const t = _gameCanvasTransform(); if(!t) return;
     const pxpy = _gameCanvasEventXY(ev); if(!pxpy) return;
     const world = t.pxToWorld(pxpy.px, pxpy.py);
+    if(gameMode === 'sweep'){
+      if(gameSweepDragCrane){
+        gameSweepSetups[gameSweepDragCrane] = {
+          x: Math.max(0, Math.min(gameSiteW, world.x)),
+          y: Math.max(0, Math.min(gameSiteH, world.y)),
+        };
+        drawGameCanvas();
+      }
+      return;
+    }
     // ◆ handle drag — move the setup point within the lift's max_radius.
     if(gameDraggingCrane){
       const s = gameSelections[gameDraggingCrane];
@@ -6769,6 +6888,11 @@ function _installGameDragHandlers(){
     const t = _gameCanvasTransform();
     const pxpy = t ? _gameCanvasEventXY(ev) : null;
     const world = (t && pxpy) ? t.pxToWorld(pxpy.px, pxpy.py) : null;
+    if(gameMode === 'sweep'){
+      if(gameSweepDragCrane){ gameSweepDragCrane = null; cv.style.cursor=''; drawGameCanvas(); }
+      gamePointerStartPX = null;
+      return;
+    }
     if(gameDraggingCrane){
       gameDraggingCrane = null;
       cv.style.cursor = gameHoveredCrane ? 'move' : '';
@@ -6819,6 +6943,7 @@ function _installGameDragHandlers(){
   cv.addEventListener('pointercancel', () => {
     if(gameDraggingCrane){ gameDraggingCrane = null; cv.style.cursor = ''; drawGameCanvas(); }
     if(gameDragFromCrane){ gameDragFromCrane = null; gameDragCursorXY = null; cv.style.cursor = ''; drawGameCanvas(); }
+    if(gameSweepDragCrane){ gameSweepDragCrane = null; cv.style.cursor = ''; drawGameCanvas(); }
     cv._pendingLiftTap = null;
     gamePointerStartPX = null;
   });
@@ -6834,6 +6959,7 @@ function _installGameDragHandlers(){
   // Right-click: shortcut to clear or toggle idle without walking the card UI.
   cv.addEventListener('contextmenu', ev => {
     if(!gameState) return;
+    if(gameMode === 'sweep'){ ev.preventDefault(); return; }
     ev.preventDefault();
     const t = _gameCanvasTransform(); if(!t) return;
     const pxpy = _gameCanvasEventXY(ev); if(!pxpy) return;
@@ -6952,6 +7078,11 @@ function _installGameDragHandlers(){
       if(_gameAnimEvents){
         ev.preventDefault();
         _stopStepAnimation();
+        return;
+      }
+      if(gameMode === 'sweep'){
+        ev.preventDefault();
+        gameSweep();
         return;
       }
       const btn = $('gameStepBtn');
@@ -7279,6 +7410,128 @@ function drawGameCanvas(){
     ctx.fillStyle = l.done ? p.muted : p.text;
     ctx.fillText(`${l.id} ${(+l.weight_t).toFixed(0)}t`, sxw(l.x)+8, syw(l.y)-6);
   });
+  // ── Reach preview ──────────────────────────────────────────────────────
+  // When a crane is hovered (or being dragged from), show each lift's "liftable
+  // zone": a faint ring centered on the lift with radius = that crane's max_radius
+  // for it. max_radius already bakes in weight + 2.5D height derating, so heavy/
+  // high lifts get visibly smaller rings. Color = feasibility, so the player sees
+  // options up-front instead of select-and-find-out:
+  //   green = crane already within reach · amber = must reposition closer ·
+  //   red   = this crane can't take it (too heavy/high, or no accessible setup).
+  (function drawReachPreview(){
+    // Trigger: hovering a crane BODY (the main "show me what this crane can lift"
+    // gesture), dragging from a crane, or hovering an already-selected crane's
+    // ◆ handle. gameHoveredCrane is the handle (post-selection); gameHoveredCraneBase
+    // is the crane base square (pre-selection) — the one the user means by "선택".
+    if(gameMode === 'sweep') return;   // sweep mode has its own multi-crane preview
+    const activeCraneId = gameDragFromCrane || gameHoveredCraneBase || gameHoveredCrane;
+    if(!activeCraneId) return;
+    const cands = (gameState.candidates_by_crane || {})[activeCraneId];
+    if(!cands) return;
+    const crane = (gameState.cranes||[]).find(c => c.id === activeCraneId);
+    if(!crane) return;
+    const candByLift = {};
+    cands.forEach(o => { candByLift[o.lift_id] = o; });
+    const selForCrane = gameSelections[activeCraneId];
+    const selLiftId = (selForCrane && selForCrane !== '__idle__') ? selForCrane.lift_id : null;
+    ctx.save();
+    (gameState.lifts||[]).forEach(l => {
+      if(l.done || l.id === selLiftId) return; // selected lift gets the prominent ring
+      const cand = candByLift[l.id];
+      if(cand){
+        const r = +cand.max_radius || 0;
+        const within = Math.hypot(crane.setup_x - l.x, crane.setup_y - l.y) <= r + 1e-6;
+        ctx.globalAlpha = 0.22;
+        ctx.strokeStyle = within ? '#22c55e' : '#f59e0b'; // green / amber
+        ctx.lineWidth = 1; ctx.setLineDash([3,4]);
+        ctx.beginPath(); ctx.arc(sxw(l.x), syw(l.y), s*r, 0, Math.PI*2); ctx.stroke();
+        ctx.setLineDash([]);
+      } else {
+        // not liftable by this crane → faint red marker on the lift
+        ctx.globalAlpha = 0.5;
+        ctx.strokeStyle = '#ef4444'; ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.arc(sxw(l.x), syw(l.y), 8, 0, Math.PI*2); ctx.stroke();
+      }
+    });
+    ctx.globalAlpha = 1; ctx.setLineDash([]);
+    ctx.restore();
+  })();
+  // ── Sweep-mode plan preview ────────────────────────────────────────────
+  // Each crane's parked target is a draggable ◇; every not-done lift is colored
+  // by the crane that will claim it (nearest feasible parked crane) with a faint
+  // link line. Lifts no crane can reach get a red ring. Mirrors the backend
+  // assignment so the player sees the exact plan before pressing [작업 실행].
+  (function drawSweepPreview(){
+    if(gameMode !== 'sweep') return;
+    const cranes = gameState.cranes || [];
+    const cbc = gameState.candidates_by_crane || {};
+    const candMap = {};
+    cranes.forEach(c => { const m={}; (cbc[c.id]||[]).forEach(o=>{m[o.lift_id]=o;}); candMap[c.id]=m; });
+    const park = id => gameSweepSetups[id] || (function(){const c=cranes.find(x=>x.id===id); return c?{x:c.setup_x,y:c.setup_y}:{x:0,y:0};})();
+    // assignment (nearest feasible parked crane) → drives the lift dot color
+    const claim = {};
+    (gameState.lifts||[]).forEach(l => {
+      if(l.done) return;
+      let best=null, bd=Infinity;
+      cranes.forEach(c => {
+        const cand = candMap[c.id][l.id]; if(!cand) return;
+        const pk = park(c.id); const d = Math.hypot(pk.x-l.x, pk.y-l.y);
+        if(d <= (+cand.max_radius||0)+1e-6 && d < bd){ bd=d; best=c.id; }
+      });
+      if(best) claim[l.id]=best;
+    });
+    const drag = gameSweepDragCrane;   // detail is shown ONLY for the crane being dragged
+    ctx.save();
+    // ── ALWAYS: lifts as small dots colored by who will handle them. Keeps the
+    // idle view clean (no rings/labels). claim color = handled · gray = liftable
+    // but no crane in range · red = no crane can take it. ───────────────────────
+    (gameState.lifts||[]).forEach(l => {
+      if(l.done) return;
+      const cid = claim[l.id];
+      let liftable=false; for(let i=0;i<cranes.length;i++){ if(candMap[cranes[i].id][l.id]){ liftable=true; break; } }
+      const col = cid ? craneColor(cranes.findIndex(c=>c.id===cid)) : (liftable ? '#cbd5e1' : '#ef4444');
+      ctx.globalAlpha = cid ? 0.95 : 0.7; ctx.fillStyle = col;
+      ctx.beginPath(); ctx.arc(sxw(l.x),syw(l.y), cid?5.5:5, 0, Math.PI*2); ctx.fill();
+      if(!cid && !liftable){ ctx.globalAlpha=0.8; ctx.strokeStyle='#ef4444'; ctx.lineWidth=1.4; ctx.beginPath(); ctx.arc(sxw(l.x),syw(l.y),8,0,Math.PI*2); ctx.stroke(); }
+    });
+    // ── ONLY while dragging a crane: that crane's reach rings + R labels +
+    // working radius + interference vs others. Detail on demand = clean canvas. ──
+    if(drag){
+      const idx = cranes.findIndex(c=>c.id===drag);
+      const col = craneColor(idx); const pk = park(drag);
+      (gameState.lifts||[]).forEach(l => {
+        if(l.done) return;
+        const cand = candMap[drag][l.id]; if(!cand) return;
+        const mr = +cand.max_radius||0; if(mr<=0) return;
+        const within = Math.hypot(pk.x-l.x, pk.y-l.y) <= mr+1e-6;
+        if(within){ ctx.globalAlpha=0.14; ctx.fillStyle=col; ctx.beginPath(); ctx.arc(sxw(l.x),syw(l.y), s*mr,0,Math.PI*2); ctx.fill(); }
+        ctx.globalAlpha = within?0.85:0.35; ctx.strokeStyle = within?col:'#94a3b8'; ctx.lineWidth = within?1.6:1; ctx.setLineDash([5,3]);
+        ctx.beginPath(); ctx.arc(sxw(l.x),syw(l.y), s*mr,0,Math.PI*2); ctx.stroke(); ctx.setLineDash([]);
+        ctx.globalAlpha=1; ctx.fillStyle = within?col:'#94a3b8'; ctx.fillText(`R≤${mr.toFixed(0)}`, sxw(l.x)+7, syw(l.y)+15);
+      });
+      const cr = +gameState.crane_radius||0;
+      if(cr>0){
+        let worst=0;
+        cranes.forEach(o => {
+          if(o.id===drag) return;
+          const op=park(o.id); const d=Math.hypot(pk.x-op.x, pk.y-op.y);
+          if(d < 2*cr){ const lvl=d<cr?2:1; worst=Math.max(worst,lvl);
+            const wc = lvl===2?'#ef4444':'#f59e0b';
+            ctx.globalAlpha=0.9; ctx.strokeStyle=wc; ctx.lineWidth=1.5; ctx.setLineDash([4,3]);
+            ctx.beginPath(); ctx.moveTo(sxw(pk.x),syw(pk.y)); ctx.lineTo(sxw(op.x),syw(op.y)); ctx.stroke(); ctx.setLineDash([]);
+            const mx=(pk.x+op.x)/2,my=(pk.y+op.y)/2;
+            ctx.fillStyle=wc; ctx.fillText(lvl===2?'⚠ 간섭 위험':'⚠ 겹침', sxw(mx)+4, syw(my)-4);
+          }
+        });
+        const wc = worst===2?'#ef4444':(worst===1?'#f59e0b':col);
+        ctx.globalAlpha = worst?0.5:0.2; ctx.strokeStyle=wc; ctx.lineWidth=worst?1.6:1; ctx.setLineDash([6,5]);
+        ctx.beginPath(); ctx.arc(sxw(pk.x),syw(pk.y), s*cr,0,Math.PI*2); ctx.stroke(); ctx.setLineDash([]);
+      }
+      const n = Object.keys(claim).filter(k=>claim[k]===drag).length;
+      ctx.globalAlpha=1; ctx.fillStyle=col; ctx.fillText(`${n}개 처리`, sxw(pk.x)+11, syw(pk.y)+16);
+    }
+    ctx.globalAlpha=1; ctx.setLineDash([]); ctx.restore();
+  })();
   // Always show the actual lifting-radius discs for current selections.
   // Accepted events are added when they conflict with a current selection.
   const hardDetails = _hardConflictDetails();
@@ -7464,17 +7717,32 @@ function drawGameCanvas(){
     const isHover = c.id === gameHoveredCraneBase;
     const isDragSource = c.id === gameDragFromCrane;
     const animPos = _animatedCranePosition(c.id);
-    const dx = animPos ? animPos.x : c.setup_x;
-    const dy = animPos ? animPos.y : c.setup_y;
-    if(isHover || isDragSource){
-      ctx.fillStyle = isDragSource ? 'rgba(251,191,36,0.30)' : p.handleFill;
+    // In sweep mode (when not mid-animation) the crane glyph sits at its PARKED
+    // target so there's a single square to drag; a faint ghost + line marks where
+    // it currently is. This avoids the old "two overlapping squares" (upright base
+    // square + rotated marker) when the parked target sat on the current position.
+    const sweep = (gameMode === 'sweep' && !animPos);
+    const park = sweep ? (gameSweepSetups[c.id] || {x: c.setup_x, y: c.setup_y}) : null;
+    const dx = animPos ? animPos.x : (sweep ? park.x : c.setup_x);
+    const dy = animPos ? animPos.y : (sweep ? park.y : c.setup_y);
+    const isSweepDrag = sweep && c.id === gameSweepDragCrane;
+    if(sweep && Math.hypot(park.x - c.setup_x, park.y - c.setup_y) > 0.5){
+      ctx.save();
+      ctx.globalAlpha = 0.30; ctx.fillStyle = craneColor(idx);
+      ctx.fillRect(sxw(c.setup_x)-7, syw(c.setup_y)-7, 14, 14);   // ghost at origin
+      ctx.globalAlpha = 0.6; ctx.strokeStyle = craneColor(idx); ctx.setLineDash([5,4]); ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(sxw(c.setup_x), syw(c.setup_y)); ctx.lineTo(sxw(dx), syw(dy)); ctx.stroke();
+      ctx.setLineDash([]); ctx.restore();
+    }
+    if(isHover || isDragSource || isSweepDrag){
+      ctx.fillStyle = (isDragSource || isSweepDrag) ? 'rgba(251,191,36,0.30)' : p.handleFill;
       ctx.fillRect(sxw(dx)-14, syw(dy)-14, 28, 28);
     }
     ctx.fillStyle = craneColor(idx);
     ctx.fillRect(sxw(dx)-8, syw(dy)-8, 16, 16);
-    if(isHover || isDragSource){
+    if(isHover || isDragSource || isSweepDrag){
       ctx.strokeStyle = '#fbbf24';
-      ctx.lineWidth = isDragSource ? 2.5 : 2;
+      ctx.lineWidth = (isDragSource || isSweepDrag) ? 2.5 : 2;
       ctx.strokeRect(sxw(dx)-9, syw(dy)-9, 18, 18);
       ctx.lineWidth = 1;
     }

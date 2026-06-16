@@ -1420,6 +1420,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self._handle_game_session_start()
         if self.path == '/api/game/session/step':
             return self._handle_game_session_step()
+        if self.path == '/api/game/session/sweep-step':
+            return self._handle_game_session_sweep_step()
         if self.path == '/api/game/session/undo':
             return self._handle_game_session_undo()
         if self.path == '/api/game/session/restart':
@@ -2059,12 +2061,15 @@ class Handler(SimpleHTTPRequestHandler):
             cfg = _read_yaml(TRAINER_CONFIG_PATH)
             cfg['num_cranes'] = len(cranes); cfg['num_lifts'] = len(lifts)
             model_curve = None
+            model_chart = None
             if model_cfg:
                 _apply_model_plan_config(cfg, model_cfg)
                 model_curve = _coerce_capacity_curve(
                     model_cfg.get('crane_capacity_curve') or model_cfg.get('rated_load_curve') or model_cfg.get('ratedLoadCurve')
                 )
-            for key in ['candidate_k','fixed_duration','setup_time','teardown_time','crane_radius','lift_setup_inner_fraction','lift_setup_area_rings','lift_setup_area_angles','max_steps','site_width','site_height']:
+                model_chart = (model_cfg.get('crane_capacity_chart')
+                               or model_cfg.get('rated_load_chart') or model_cfg.get('ratedLoadChart'))
+            for key in ['candidate_k','fixed_duration','setup_time','teardown_time','crane_radius','lift_setup_inner_fraction','lift_setup_area_rings','lift_setup_area_angles','max_steps','site_width','site_height','crane_boom_len','lift_z_min','lift_z_max']:
                 if key in payload and payload[key] not in (None, ''):
                     cfg[key] = int(payload[key]) if key in ['candidate_k','max_steps','lift_setup_area_rings','lift_setup_area_angles'] else float(payload[key])
             _apply_lift_load_config_to_cfg(cfg, payload)
@@ -2072,6 +2077,13 @@ class Handler(SimpleHTTPRequestHandler):
                 cfg['crane_capacity_curve'] = model_curve
             else:
                 cfg.pop('crane_capacity_curve', None)
+            # 2D rated-load chart: prefer the model's chart, else a payload-supplied one,
+            # else none. Mirrors the curve precedence so plan/run physics matches training.
+            chart_src = model_chart if model_chart else (payload.get('crane_capacity_chart') or payload.get('rated_load_chart'))
+            if chart_src:
+                cfg['crane_capacity_chart'] = chart_src
+            else:
+                cfg.pop('crane_capacity_chart', None)
             cfg.setdefault('reward', {})
             for key in ['r_single','r_all','r_same','p_idle','p_inter_soft','p_time','p_move']:
                 if key in payload and payload[key] not in (None, ''):
@@ -2931,6 +2943,24 @@ class Handler(SimpleHTTPRequestHandler):
         except Exception as e:
             return _send_json(self, {'ok': False, 'message': str(e)}, 500)
 
+    def _handle_game_session_sweep_step(self):
+        """Sweep mode: each crane works ALL reachable lifts from its parked setup.
+        payload.setups = {crane_id: {setup_x, setup_y}} (missing → current pos)."""
+        try:
+            payload = self._read_json_payload()
+            sess, err = self._resolve_session(payload)
+            if err:
+                return _send_json(self, {'ok': False, 'message': err[0]}, err[1])
+            setups = payload.get('setups') or {}
+            if not isinstance(setups, dict):
+                return _send_json(self, {'ok': False, 'message': 'setups must be an object {crane_id: {setup_x, setup_y}}'}, 400)
+            state = sess.submit_sweep_step(setups)
+            return _send_json(self, {'ok': True, 'state': state})
+        except ValueError as e:
+            return _send_json(self, {'ok': False, 'message': str(e)}, 400)
+        except Exception as e:
+            return _send_json(self, {'ok': False, 'message': str(e)}, 500)
+
     def _handle_game_session_undo(self):
         try:
             payload = self._read_json_payload()
@@ -2997,7 +3027,7 @@ class Handler(SimpleHTTPRequestHandler):
 
 
 if __name__ == '__main__':
-    port = int(os.environ.get('PORT', '8000'))
+    port = int(os.environ.get('PORT', '8765'))
     host = os.environ.get('HOST', '127.0.0.1')
     print(f'Crane RL dashboard running at http://{host}:{port}')
     ThreadingHTTPServer((host, port), Handler).serve_forever()
