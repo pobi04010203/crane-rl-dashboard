@@ -1738,9 +1738,9 @@
         <label>난이도 tier
           <select id="gameTier" onchange="renderGameScenarioList()">
             <option value="all">전체</option>
-            <option value="tutorial">튜토리얼</option>
-            <option value="standard">표준</option>
-            <option value="expert">전문가</option>
+            <option value="tutorial">입문 (★1~2)</option>
+            <option value="standard">표준 (★3)</option>
+            <option value="expert">고급 (★4~5)</option>
           </select>
         </label>
         <label>표시명<input id="gameNickname" maxlength="24" placeholder="로그인 표시명" readonly></label>
@@ -5480,9 +5480,8 @@ async function gameStart(scenarioId, shareCode=''){
     renderGame();
     $('gameSessionRoot').scrollIntoView({behavior:'smooth'});
     // Tutorial overlay:
-    //  - Walkthrough scenarios (TUT_00 etc.) ALWAYS launch the guide, even if
-    //    the user previously dismissed it — that's the whole point of picking
-    //    this scenario.
+    //  - Walkthrough scenarios (the easiest ★1, flagged walkthrough=true) ALWAYS
+    //    launch the guide, even if the user previously dismissed it.
     //  - Other scenarios fall back to the first-play gated behavior.
     // The smooth-scroll above runs first so the tutorial's "highlight
     // #gameCanvas" step lands on a visible target.
